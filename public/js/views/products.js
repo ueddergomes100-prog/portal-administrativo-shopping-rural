@@ -170,13 +170,14 @@ const view = {
       const picked = new Set(ctx.state.picked);
       if (el.checked && picked.size >= PICK_MAX) {
         el.checked = false;
-        return toast(`Dá para cadastrar até ${PICK_MAX} produtos de cada vez.`, 'warn');
+        return openPickLimit(ctx, picked);
       }
       if (el.checked) picked.add(el.dataset.id); else picked.delete(el.dataset.id);
       ctx.state.picked = [...picked];
       // Só a barra de baixo muda: a caixinha já está marcada e o resto da tela fica parado.
       const slot = document.querySelector('[data-pick-slot]');
       if (slot) slot.innerHTML = pickBarHtml(picked, sendsToTeam(ctx.user, ctx.workflow));
+      if (el.checked && picked.size === PICK_MAX) openPickLimit(ctx, picked);
     },
     category(ctx, el) { ctx.state.category = el.value; ctx.state.page = 1; return ctx.refresh(); }
   },
@@ -191,6 +192,7 @@ const view = {
       for (const p of ctx.data.catalog.data) if (canPick(ctx.user, ctx.workflow, p) && picked.size < PICK_MAX) picked.add(p.id);
       ctx.state.picked = [...picked];
       ctx.rerender();
+      if (picked.size === PICK_MAX) openPickLimit(ctx, picked);
     },
     async sync(ctx) {
       toast('Buscando os produtos no sistema da loja…', 'info');
@@ -240,6 +242,27 @@ const view = {
   }
 };
 export default view;
+
+function openPickLimit(ctx, picked) {
+  const toTeam = sendsToTeam(ctx.user, ctx.workflow);
+  const count = num(PICK_MAX);
+  const next = toTeam
+    ? button(`Mandar preparar ${count} produtos`, { action: 'send-picked', icon: 'send', variant: 'primary' })
+    : `<a class="btn primary" href="#/cadastro?ids=${[...picked].map(encodeURIComponent).join(',')}">${icon('image')}<span>Cadastrar em grade</span></a>`;
+
+  openModal({
+    title: `${count} produtos selecionados`,
+    body: `<div class="pick-limit">
+      <span class="pick-limit__icon" aria-hidden="true">${icon('check')}</span>
+      <div><strong>Lote completo</strong>
+        <p>${toTeam
+          ? `Mande estes ${count} produtos para preparação. Depois do envio, volte a marcar até ${count} produtos para o próximo lote.`
+          : `Abra o cadastro em grade para concluir este lote. Depois, volte a Produtos para marcar até ${count} itens para o próximo lote.`}</p>
+      </div>
+    </div>`,
+    footer: `${button('Rever seleção', { action: 'close-layer', variant: 'ghost' })}${next}`
+  });
+}
 
 // Barra de baixo com os marcados: "Cadastrar em grade" (quem prepara) ou "Mandar preparar" (dono, com
 // "Cada um faz a sua parte" ligado).

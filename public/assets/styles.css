@@ -357,6 +357,11 @@ dialog::backdrop { background: rgb(11 34 25 / .45); backdrop-filter: blur(2px); 
 .modal { width: min(580px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); flex-direction: column; }
 .modal[open] { display: flex; animation: rise .22s var(--ease); }
 .modal.wide { width: min(800px, calc(100vw - 24px)); }
+.pick-limit { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding: 18px; border: 1px solid var(--ok-bd); border-radius: var(--r); background: var(--ok-bg); }
+.pick-limit__icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--pasto-900); color: #fff; }
+.pick-limit > div { flex: 1 1 180px; min-width: 0; }
+.pick-limit strong { color: var(--pasto-900); }
+.pick-limit p { margin: 4px 0 0; }
 .layer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 16px; border-bottom: 1px solid var(--linha); background: var(--papel); }
 .layer-head h2 { font: 800 24px/1.15 var(--f-display); font-stretch: 112%; letter-spacing: -.015em; color: var(--pasto-900); }
 .layer-head .eyebrow { margin-bottom: 8px; }
