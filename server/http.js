@@ -101,6 +101,12 @@ export const clean = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) || text.length > 200) throw badRequest('Informe um e-mail válido.');
     return text;
   },
+  // Lista de fotos/arquivos: cada um inteiro (endereço do armazenamento pode passar de 120 letras).
+  fileRefs(value, { label = 'Imagens', max = 10 } = {}) {
+    const list = Array.isArray(value) ? value : value ? [value] : [];
+    if (list.length > max) throw badRequest(`${label}: no máximo ${max} itens.`);
+    return [...new Set(list.map(v => clean.fileRef(v)).filter(Boolean))];
+  },
   // Arquivo enviado pelo portal (URL https do armazenamento) ou caminho dentro de media/.
   fileRef(value) {
     const text = String(value ?? '').trim();

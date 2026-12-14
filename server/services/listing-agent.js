@@ -496,7 +496,7 @@ async function keepPhotos(item, photos, chosen = []) {
   if ((item.content?.imageRefs || []).length) return []; // a equipe já pôs foto: não mexe
   const picks = [...new Set((chosen || []).map(Number))].filter(n => n >= 1 && n <= photos.length).slice(0, MAX_PHOTOS_KEPT);
   const refs = [];
-  const base = slugify(item.content?.title || item.productSnapshot?.name || 'produto').slice(0, 50) || 'produto';
+  const base = slugify(item.content?.title || item.productSnapshot?.name || 'produto').slice(0, 32).replace(/-+$/, '') || 'produto';
   for (const [i, n] of picks.entries()) {
     const photo = photos[n - 1];
     const saved = await saveUpload({ kind: 'product', filename: `${base}-${i + 1}`, contentType: photo.contentType, data: photo.buffer.toString('base64') });

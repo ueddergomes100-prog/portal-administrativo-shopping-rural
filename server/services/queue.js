@@ -8,6 +8,7 @@ import { badRequest, forbidden, notFound, conflict, clean } from '../http.js';
 import { getProduct, invalidateProductCache, seesCost } from './products.js';
 import { getChannels, getWorkflow } from './settings.js';
 import { checkMediaRefs } from '../media.js';
+import { looksTruncatedBlob, findBlobByPrefix } from '../files.js';
 import { notify, shortList } from './push.js';
 import { config } from '../config.js';
 import { siteProductUrl, touchCatalog, withDeferredCatalog } from './catalog.js';
@@ -453,6 +454,30 @@ export async function bulkAgent(user, input = {}, { quiet = false } = {}) {
   return { queued: queued.length, skipped };
 }
 
+// Conserta fotos com o endereço cortado (até 14/12/2026 o portal cortava o endereço em 120 letras):
+// acha na nuvem o arquivo que começa com o pedaço guardado e completa. Não mexe em mais nada.
+export async function repairPhotoRefs(user) {
+  if (!['owner', 'manager', 'site'].includes(user.role)) throw forbidden('Quem conserta as fotos é o dono, o gerente ou Vendas na internet.');
+  const store = getStore();
+  let fixed = 0;
+  const missing = [];
+  const items = (await store.list(C.queue)).filter(i => (i.content?.imageRefs || []).some(looksTruncatedBlob));
+  for (const item of items) {
+    const refs = [];
+    let changed = false;
+    for (const ref of item.content.imageRefs) {
+      if (!looksTruncatedBlob(ref)) { refs.push(ref); continue; }
+      const full = await findBlobByPrefix(ref).catch(() => null);
+      if (full) { refs.push(full); changed = true; fixed++; } else { refs.push(ref); missing.push(nameOf(item)); }
+    }
+    if (!changed) continue;
+    const saved = await store.update(C.queue, item.id, { content: { ...item.content, imageRefs: refs }, updatedAt: now() });
+    await touchCatalog(item, saved);
+  }
+  if (fixed) await audit(user, { action: 'queue.repair_photos', entity: 'queue', summary: `Consertou ${fixed} foto(s) com endereço cortado` });
+  return { items: items.length, fixed, missing: [...new Set(missing)] };
+}
+
 // Conteúdo do anúncio (responsável pelo site). Vale para todos os canais.
 export async function updateContent(user, id, input) {
   const store = getStore();
@@ -460,7 +485,7 @@ export async function updateContent(user, id, input) {
   if (!item) throw notFound('Item da fila não encontrado.');
   await requirePreparer(user, 'prepara o texto e as fotos');
   if (!['selected', 'preparing'].includes(item.stage)) throw badRequest('O texto e as fotos só podem ser mudados nas etapas "Escolhido" ou "Preparando".');
-  const imageRefs = clean.ids(input.imageRefs ?? item.content.imageRefs, { label: 'Imagens', max: 10 }).map(ref => clean.fileRef(ref)).filter(Boolean);
+  const imageRefs = clean.fileRefs(input.imageRefs ?? item.content.imageRefs, { label: 'Imagens', max: 10 });
   const content = {
     title: clean.text(input.title ?? item.content.title, { max: 160, label: 'Título' }),
     description: clean.text(input.description ?? item.content.description, { max: 20000, label: 'Descrição' }),

@@ -26,6 +26,21 @@ function safeName(filename) {
     .replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'arquivo';
 }
 
+// Endereço de foto da nuvem que ficou cortado (sem o final com o código e a extensão).
+export const looksTruncatedBlob = ref => /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//.test(String(ref || '')) && !/\.(webp|jpe?g|png|gif|pdf)(\?.*)?$/i.test(String(ref));
+
+// Acha o endereço inteiro de um arquivo da nuvem a partir do começo dele. `lister` só nos testes.
+let blobLister = null;
+export function setBlobLister(fn) { blobLister = fn; }
+export async function findBlobByPrefix(ref) {
+  const url = new URL(ref);
+  const prefix = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  const list = blobLister || (async options => (await import('@vercel/blob')).list({ ...options, token: config.storage.blobToken }));
+  const { blobs = [] } = await list({ prefix, limit: 5 });
+  const hit = blobs.filter(b => b.pathname?.startsWith(prefix)).sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)))[0];
+  return hit?.url || null;
+}
+
 // input: { kind, filename, contentType, data (base64) } -> { ref, url, name, size }
 export async function saveUpload(input) {
   const kind = KINDS[input.kind];
