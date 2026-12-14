@@ -33,7 +33,7 @@ async function requirePreparer(user, what) {
 }
 
 // O responsável pelo site só vê o que é relevante para ele (sem itens arquivados).
-export async function listQueue(user, { stage } = {}) {
+export async function listQueue(user, { stage, lite } = {}) {
   let items = await getStore().list(C.queue, { orderBy: 'updatedAt', direction: 'desc' });
   if (user.role === 'site') items = items.filter(i => i.stage !== 'archived');
   if (user.role === 'marketing') items = items.filter(i => !['archived', 'blocked'].includes(i.stage));
@@ -41,7 +41,19 @@ export async function listQueue(user, { stage } = {}) {
   // Sobrou anúncio na fila do agente de IA (a chamada anterior acabou o tempo): continua agora.
   if (hasWaitingAgent(items)) runInBackground();
   const workflow = await getWorkflow();
-  return items.map(item => decorate(item, user, workflow));
+  const out = items.map(item => decorate(item, user, workflow));
+  return lite ? out.map(liteItem) : out;
+}
+
+// Tela Anúncios (cartões): só o que o cartão usa. A ficha busca o anúncio inteiro (GET /queue/:id).
+// Corta mais da metade do tamanho (descrição, notas do agente, histórico).
+function liteItem(item) {
+  const { content, agent, stageHistory, transitions, ...rest } = item;
+  return {
+    ...rest,
+    content: { title: content?.title || '', imageRefs: (content?.imageRefs || []).slice(0, 1) },
+    agent: agent ? { status: agent.status, dimsEstimated: !!agent.dimsEstimated } : undefined
+  };
 }
 
 export async function getQueueItem(user, id) {
@@ -430,13 +442,19 @@ export async function bulkSellAs(user, input = {}) {
       url: '/#/fila', tag: 'fila-variacoes'
     });
   }
+  // Preparar com IA: todos os marcados (`ids`), não só os que trocaram de variação. Quem a IA já
+  // preparou só volta para ela se a variação mudou (o peso e as medidas mudam com a embalagem).
   let agent = null;
-  if (input.prepare === true && agentEnabled()) agent = await bulkAgent(user, { ids: changes.map(c => String(c?.id ?? '')).filter(Boolean) }, { quiet: true });
+  if (input.prepare === true && agentEnabled()) {
+    const changedIds = new Set(changed.map(i => i.id));
+    const ids = [...new Set([...(Array.isArray(input.ids) ? input.ids : []), ...changes.map(c => c?.id)].map(id => String(id ?? '')).filter(Boolean))].slice(0, BULK_IDS_MAX);
+    if (ids.length) agent = await bulkAgent(user, { ids }, { quiet: true, keepDone: changedIds });
+  }
   return { results, agent };
 }
 
 // "Preparar com IA" de vários: só os que estão em Escolhido/Preparando e ainda não estão com o agente.
-export async function bulkAgent(user, input = {}, { quiet = false } = {}) {
+export async function bulkAgent(user, input = {}, { quiet = false, keepDone = null } = {}) {
   if (!agentEnabled()) throw badRequest('O agente de IA ainda não está ligado. Falta a chave ANTHROPIC_API_KEY na Vercel.');
   const workflow = await getWorkflow();
   if (!isPreparer(user, workflow) && !canApprove(user)) throw forbidden('Quem pede para o agente preparar é a pessoa de Vendas na internet, o dono ou o gerente.');
@@ -449,6 +467,7 @@ export async function bulkAgent(user, input = {}, { quiet = false } = {}) {
     if (!item) continue;
     if (!['selected', 'preparing'].includes(item.stage)) { if (!quiet) skipped.push({ id, name: nameOf(item), reason: 'já passou da etapa de preparo' }); continue; }
     if (['pending', 'running'].includes(item.agent?.status)) { skipped.push({ id, name: nameOf(item), reason: 'o agente já está preparando' }); continue; }
+    if (keepDone && item.agent?.status === 'done' && !keepDone.has(id)) { skipped.push({ id, name: nameOf(item), reason: 'a IA já preparou' }); continue; }
     queued.push(item);
   }
   if (queued.length) {
@@ -456,6 +475,104 @@ export async function bulkAgent(user, input = {}, { quiet = false } = {}) {
     await audit(user, { action: 'queue.agent_bulk', entity: 'queue', summary: `Pediu para o agente de IA preparar ${queued.length} anúncio(s): ${shortList(queued.map(nameOf))}` });
   }
   return { queued: queued.length, skipped };
+}
+
+// Conferir vários de uma vez (fotos, título, preço e o que falta), para mandar para aprovação ou
+// aprovar sem abrir um por um. Lê todos ao mesmo tempo.
+export async function reviewList(user, input = {}) {
+  const ids = readIds(input.ids);
+  const store = getStore();
+  const workflow = await getWorkflow();
+  const items = (await Promise.all(ids.map(id => store.get(C.queue, id)))).filter(Boolean);
+  return {
+    rows: items.map(item => {
+      const hasSite = (item.channels || []).some(c => c.integration === 'site');
+      const d = decorate(item, user, workflow);
+      return {
+        id: item.id, name: nameOf(item), stage: item.stage,
+        title: item.content?.title || '', imageRefs: item.content?.imageRefs || [],
+        price: item.channels?.[0]?.price ?? null, sellAs: item.sellAs?.description || '',
+        agent: item.agent ? { status: item.agent.status, notes: item.agent.notes || '', dimsEstimated: !!item.agent.dimsEstimated, error: item.agent.error || '' } : null,
+        missing: [...contentProblems(item), ...(hasSite ? siteProblems(item) : [])],
+        canEdit: d.can.editContent,
+        canAgent: d.can.runAgent,
+        canSend: isPreparer(user, workflow) && ['selected', 'preparing'].includes(item.stage),
+        canApprove: canApprove(user) && item.stage === 'review'
+      };
+    })
+  };
+}
+
+// Salva o que foi mexido na conferência (título, fotos tiradas) e manda os marcados para aprovação.
+// Um com problema não para os outros. Um aviso só no fim para quem aprova.
+export async function bulkSendForApproval(user, input = {}) {
+  await requirePreparer(user, 'prepara e manda para aprovação');
+  const entries = (Array.isArray(input.items) ? input.items : []).slice(0, BULK_IDS_MAX);
+  if (!entries.length) throw badRequest('Marque pelo menos um anúncio.');
+  const store = getStore();
+  const results = [];
+  const sent = [];
+  await withDeferredCatalog(async () => {
+    for (const entry of entries) {
+      const id = String(entry?.id ?? '');
+      let name = 'Anúncio';
+      try {
+        let item = await store.get(C.queue, id);
+        if (!item) throw notFound('Anúncio não encontrado.');
+        name = nameOf(item);
+        const edits = {};
+        if (typeof entry.title === 'string') edits.title = entry.title;
+        if (Array.isArray(entry.imageRefs)) edits.imageRefs = entry.imageRefs;
+        if (Object.keys(edits).length && ['selected', 'preparing'].includes(item.stage)) item = await updateContent(user, id, edits);
+        if (entry.send === true) {
+          if (item.stage === 'selected') item = await transitionQueue(user, id, { to: 'preparing' }, { silent: true });
+          item = await transitionQueue(user, id, { to: 'review' }, { silent: true });
+          sent.push(item);
+        }
+        results.push({ id, ok: true, name, stage: item.stage });
+      } catch (error) {
+        results.push({ id, ok: false, name, error: error.message });
+      }
+    }
+  });
+  await notifyToApprove(user, sent);
+  return { results };
+}
+
+// Aprovar vários: cada um entra no site na hora (como na ficha). Um aviso só no fim.
+export async function bulkApprove(user, input = {}) {
+  if (!canApprove(user)) throw forbidden('Quem aprova é o dono ou o gerente que pode aprovar.');
+  const ids = readIds(input.ids);
+  const store = getStore();
+  const takenSlugs = new Set((await store.list(C.queue)).filter(i => i.slug).map(i => i.slug));
+  const results = [];
+  const approved = [];
+  await withDeferredCatalog(async () => {
+    for (const id of ids) {
+      let name = 'Anúncio';
+      try {
+        const item = await store.get(C.queue, id);
+        if (!item) continue;
+        name = nameOf(item);
+        if (item.stage !== 'review') { results.push({ id, ok: false, name, error: 'não está esperando aprovação' }); continue; }
+        const saved = await transitionQueue(user, id, { to: 'approved' }, { silent: true, takenSlugs });
+        approved.push(saved);
+        results.push({ id, ok: true, name, stage: saved.stage, onSite: saved.listings?.site?.status === 'done' });
+      } catch (error) {
+        results.push({ id, ok: false, name, error: error.message });
+      }
+    }
+  });
+  if (approved.length) {
+    const onSite = approved.filter(i => i.listings?.site?.status === 'done').length;
+    await notify({
+      to: { roles: ['site'] }, exclude: user.id,
+      title: approved.length === 1 ? 'Aprovado' : `${approved.length} anúncios aprovados`,
+      body: `${user.name} aprovou: ${shortList(approved.map(nameOf))}.${onSite ? ` ${onSite} já estão no site.` : ''}`,
+      url: '/#/fila', tag: 'fila-aprovados'
+    });
+  }
+  return { results };
 }
 
 // Conserta fotos com o endereço cortado (até 14/12/2026 o portal cortava o endereço em 120 letras):
@@ -570,7 +687,7 @@ function contentProblems(item) {
   return missing;
 }
 
-export async function transitionQueue(user, id, { to, note }, { silent = false } = {}) {
+export async function transitionQueue(user, id, { to, note }, { silent = false, takenSlugs = null } = {}) {
   const store = getStore();
   const item = await store.get(C.queue, id);
   if (!item) throw notFound('Item da fila não encontrado.');
@@ -597,7 +714,7 @@ export async function transitionQueue(user, id, { to, note }, { silent = false }
   }
   let saved = await store.update(C.queue, id, patch);
   if (to === 'approved') saved = await settleStage(store, saved, user, { silent });
-  if (to === 'approved' && saved.stage === 'approved') saved = await publishWhenApproved(user, store, saved, { silent: true });
+  if (to === 'approved' && saved.stage === 'approved') saved = await publishWhenApproved(user, store, saved, { silent: true, takenSlugs });
   invalidateProductCache();
   await touchCatalog(item, saved);
   await audit(user, {
@@ -658,12 +775,12 @@ export async function publishToSite(user, id, { takenSlugs = null, silent = fals
 
 // Aprovou: entra no site na mesma hora, sem esperar alguém tocar em "Colocar à venda no site".
 // Quem aprova já tem autoridade para isso. Se faltar algum dado do site, fica "Aprovado" como antes.
-async function publishWhenApproved(user, store, item, { silent = false } = {}) {
+async function publishWhenApproved(user, store, item, { silent = false, takenSlugs = null } = {}) {
   const channel = (item.channels || []).find(c => c.integration === 'site');
   if (!channel || item.listings?.[channel.id]?.status === 'done') return item;
   if ([...contentProblems(item), ...siteProblems(item)].length) return item;
   try {
-    await placeOnSite(user, store, item, { silent, channelId: channel.id });
+    await placeOnSite(user, store, item, { silent, channelId: channel.id, takenSlugs });
     return (await store.get(C.queue, item.id)) || item;
   } catch (error) {
     console.error('[fila] aprovado, mas não entrou no site:', item.productSnapshot?.name, error);

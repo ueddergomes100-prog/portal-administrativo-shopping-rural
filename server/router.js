@@ -7,7 +7,7 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs } from './services/queue.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove } from './services/queue.js';
 import { runInBackground as runListingAgent, agentEnabled } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
@@ -102,7 +102,7 @@ const routes = [
   }, { auth: 'connector', bodyLimit: 4_000_000 }],
 
   // Fila de publicação
-  ['GET', '/api/queue', async ({ user, query }) => ({ items: await listQueue(user, query) })],
+  ['GET', '/api/queue', async ({ user, query }) => ({ items: await listQueue(user, { stage: query.stage, lite: query.lite === '1' }) })],
   ['POST', '/api/queue', async ({ user, body }) => ({ item: await selectProduct(user, body) })],
   // Cadastro em grade: vários produtos de uma vez ({ items: [{ productId, price, content }], publish }).
   ['POST', '/api/queue/bulk', ({ user, body }) => bulkPrepare(user, body), { bodyLimit: 2_000_000 }],
@@ -112,6 +112,9 @@ const routes = [
   ['POST', '/api/queue/bulk-sell-as', ({ user, body }) => bulkSellAs(user, body)],
   ['POST', '/api/queue/bulk-agent', ({ user, body }) => bulkAgent(user, body)],
   ['POST', '/api/queue/repair-photos', ({ user }) => repairPhotoRefs(user)],
+  ['POST', '/api/queue/review-list', ({ user, body }) => reviewList(user, body)],
+  ['POST', '/api/queue/bulk-send', ({ user, body }) => bulkSendForApproval(user, body)],
+  ['POST', '/api/queue/bulk-approve', ({ user, body }) => bulkApprove(user, body)],
   ['GET', '/api/queue/:id', async ({ user, params }) => ({ item: await getQueueItem(user, params.id) })],
   ['PATCH', '/api/queue/:id/pricing', async ({ user, params, body }) => ({ item: await updatePricing(user, params.id, body) })],
   ['PATCH', '/api/queue/:id/content', async ({ user, params, body }) => ({ item: await updateContent(user, params.id, body) })],

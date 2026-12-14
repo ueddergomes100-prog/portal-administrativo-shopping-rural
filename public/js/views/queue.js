@@ -58,12 +58,15 @@ function card(item, pick = null) {
 }
 
 // Barra do modo "Marcar vários": quantos estão marcados e o que dá para fazer com eles.
-function pickBar(n) {
+// `can`: o que quem está olhando consegue fazer com os marcados (calculado na tela).
+function pickBar(n, can = {}) {
   return `<div class="pick-bar" role="region" aria-label="O que fazer com os marcados">
     <strong id="pickCount">${n === 1 ? '1 marcado' : `${num(n)} marcados`}</strong>
     <div class="pick-actions">
-      ${button('Conferir variações', { action: 'bulk-variations', icon: 'sync', variant: 'small', disabled: !n })}
-      ${button('Preparar com IA', { action: 'bulk-agent', icon: 'image', variant: 'primary small', disabled: !n })}
+      ${can.variations ? button('Conferir variações', { action: 'bulk-variations', icon: 'sync', variant: 'small', disabled: !n }) : ''}
+      ${can.agent ? button('Preparar com IA', { action: 'bulk-agent', icon: 'image', variant: 'small', disabled: !n }) : ''}
+      ${can.send ? button('Conferir e mandar para aprovação', { action: 'bulk-review', icon: 'check', variant: 'primary small', disabled: !n, data: { mode: 'send' } }) : ''}
+      ${can.approve ? button('Conferir e aprovar', { action: 'bulk-review', icon: 'check', variant: 'primary small', disabled: !n, data: { mode: 'approve' } }) : ''}
     </div>
   </div>`;
 }
@@ -86,7 +89,8 @@ const view = {
       state.tab = ['blocked', 'archived'].includes(route.query.etapa) ? route.query.etapa : 'flow';
     }
     state.tab ??= 'flow';
-    return get('/queue');
+    // Versão leve (só o que os cartões usam): a ficha busca o anúncio inteiro ao abrir.
+    return get('/queue', { lite: 1 });
   },
 
   render({ user, state, data }) {
@@ -105,7 +109,13 @@ const view = {
     }).join('')}</div>`;
 
     // "Marcar vários": aparece para quem pode mandar ao agente ou trocar variação.
-    const canBulk = items.some(i => i.can?.runAgent || i.can?.changeSellAs);
+    const bulkCan = {
+      variations: items.some(i => i.can?.changeSellAs),
+      agent: items.some(i => i.can?.runAgent),
+      send: items.some(i => i.can?.editContent),
+      approve: canApprove(user) && items.some(i => i.stage === 'review')
+    };
+    const canBulk = Object.values(bulkCan).some(Boolean);
     if (!canBulk) state.picking = false;
     state.picked ??= new Set();
     const pick = state.picking ? state.picked : null;
@@ -143,21 +153,23 @@ const view = {
     }
     const how = `<ol class="how" aria-label="Como funciona">${HOW.map(([title, text]) => `<li><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ol>`;
     return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead })}
-      ${how}${tabs}${bulkToggle}${content}${pick ? pickBar(pick.size) : ''}`;
+      ${how}${tabs}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
   },
 
   async open(ctx, id) {
-    const [{ item }, { entries }] = await Promise.all([
+    // Tudo ao mesmo tempo (antes eram duas rodadas): o cartão da lista já diz o produto e as permissões.
+    const listed = ctx.data?.items?.find(i => i.id === id);
+    const productFor = item => (item.can?.editPricing || item.can?.changeSellAs ? get(`/products/${encodeURIComponent(item.productId)}`).then(r => r.product).catch(() => null) : null);
+    const [{ item }, { entries }, campaigns, channels, early, categories] = await Promise.all([
       get(`/queue/${encodeURIComponent(id)}`),
-      get('/audit', { entity: 'queue', entityId: id, limit: 50 }).catch(() => ({ entries: [] }))
+      get('/audit', { entity: 'queue', entityId: id, limit: 50 }).catch(() => ({ entries: [] })),
+      ctx.lookup('campaigns').catch(() => []), ctx.lookup('channels'),
+      listed ? productFor(listed) : null,
+      ctx.lookup('categories').catch(() => null)
     ]);
     ctx.state.current = item;
     // Produto do UniPlus (com as embalagens) só para quem pode mudar o preço / a forma de venda.
-    const [campaigns, channels, product, categories] = await Promise.all([
-      ctx.lookup('campaigns').catch(() => []), ctx.lookup('channels'),
-      item.can?.editPricing || item.can?.changeSellAs ? get(`/products/${encodeURIComponent(item.productId)}`).then(r => r.product).catch(() => null) : null,
-      ctx.lookup('categories').catch(() => null)
-    ]);
+    const product = listed ? early : await productFor(item);
     if (categories?.length) siteCategories = categories;
     openDrawer({
       eyebrow: `${statusTag(QUEUE_STAGES, item.stage)}`,
@@ -175,6 +187,10 @@ const view = {
       const n = [...document.querySelectorAll('select[data-var]')].filter(s => s.value !== s.dataset.current).length;
       const out = document.getElementById('varCount');
       if (out) out.textContent = n ? `${n} troca${n > 1 ? 's' : ''} para salvar` : 'Nenhuma troca ainda';
+    },
+    'rev-pick'(ctx, el) {
+      el.closest('.rev-row')?.classList.toggle('is-off', !el.checked);
+      reviewCount();
     },
     pick(ctx, el) {
       if (el.checked) ctx.state.picked.add(el.value); else ctx.state.picked.delete(el.value);
@@ -238,10 +254,12 @@ const view = {
       try { ({ rows, without } = await post('/queue/variations', { ids: [...ctx.state.picked] })); }
       finally { el.disabled = false; if (el.querySelector('span')) el.querySelector('span').textContent = label; }
       if (!rows.length) { toast('Nenhum dos marcados tem variação no UniPlus (caixa, saco…).'); return; }
+      const prepare = ctx.data.items.some(i => ctx.state.picked.has(i.id) && i.can?.runAgent);
+      const saveLabel = prepare ? 'Salvar e preparar com IA' : 'Salvar trocas';
       openModal({
         title: 'Conferir variações',
         size: 'wide',
-        body: `<div class="var-top"><strong id="varCount">Nenhuma troca ainda</strong>${button('Salvar trocas', { action: 'bulk-sell-save', icon: 'check', variant: 'primary small' })}</div>
+        body: `<div class="var-top"><strong id="varCount">Nenhuma troca ainda</strong>${button(saveLabel, { action: 'bulk-sell-save', icon: 'check', variant: 'primary small' })}</div>
           <p class="hint">Escolha como cada produto é vendido. Ao trocar, o preço de cada lugar vira o da loja para a variação escolhida, e o dono recebe um aviso.${without ? ` ${without} dos marcados não têm variação e não aparecem aqui.` : ''}</p>
           <ul class="var-list">${rows.map(r => `<li class="var-row">
             <div class="var-name"><strong>${esc(r.name)}</strong>${statusTag(QUEUE_STAGES, r.stage)}${r.blocked ? `<small class="danger-text">${esc(r.blocked)}: não dá para trocar</small>` : ''}</div>
@@ -249,18 +267,121 @@ const view = {
               ${r.options.map(o => `<option value="${esc(o.value)}"${o.value === r.current ? ' selected' : ''}>${esc(o.label)} · ${money(o.price)}</option>`).join('')}
             </select></div>
           </li>`).join('')}</ul>
-          <label class="check var-prepare"><input type="checkbox" id="varPrepare" checked><span>Depois de trocar, preparar com IA os que estão em <strong>Escolhido</strong> ou <strong>Preparando</strong></span></label>`,
-        footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button>${button('Salvar trocas', { action: 'bulk-sell-save', icon: 'check', variant: 'primary' })}`
+          ${prepare ? `<p class="hint var-prepare">Ao salvar, <strong>todos os marcados</strong> que estão em Escolhido ou Preparando vão para a IA preparar, mesmo os que não mudaram. Os que a IA já preparou só voltam para ela se a variação mudar.</p>` : ''}`,
+        footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button>${button(saveLabel, { action: 'bulk-sell-save', icon: 'check', variant: 'primary' })}`
       });
+    },
+    async 'bulk-review'(ctx, el) {
+      const mode = el.dataset.mode;
+      el.disabled = true;
+      const span = el.querySelector('span');
+      const label = span?.textContent;
+      if (span) span.textContent = 'Buscando…';
+      let rows;
+      try { ({ rows } = await post('/queue/review-list', { ids: [...ctx.state.picked] })); }
+      finally { el.disabled = false; if (span) span.textContent = label; }
+      rows = rows.filter(r => (mode === 'approve' ? r.canApprove : r.canSend));
+      if (!rows.length) {
+        toast(mode === 'approve' ? 'Nenhum dos marcados está esperando aprovação.' : 'Nenhum dos marcados está em Escolhido ou Preparando.');
+        return;
+      }
+      const intro = mode === 'approve'
+        ? 'Confira as fotos e o nome. Os marcados são aprovados e <strong>já entram à venda no site</strong>. Para pedir correção de um, abra a ficha.'
+        : 'Tire a foto que a IA errou (no ✕), corrija o nome se precisar e mande. Para mudar descrição, medidas e o resto, abra a ficha. Os que ainda têm algo faltando ficam desmarcados.';
+      openModal({
+        title: mode === 'approve' ? 'Conferir e aprovar' : 'Conferir e mandar para aprovação',
+        size: 'wide',
+        body: `<div class="var-top"><strong id="revCount"></strong>${button('Salvar', { action: 'bulk-review-save', icon: 'check', variant: 'primary small', data: { mode } })}</div>
+          <p class="hint">${intro}</p>
+          <ul class="rev-list" data-mode="${esc(mode)}">${rows.map(r => reviewRow(r, mode)).join('')}</ul>`,
+        footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button>${button('Salvar', { action: 'bulk-review-save', icon: 'check', variant: 'primary', data: { mode } })}`
+      });
+      reviewCount();
+    },
+    'rev-photo-remove'(ctx, el) {
+      const row = el.closest('.rev-row');
+      el.closest('.rev-photo').remove();
+      const list = row.querySelector('.rev-photos');
+      if (!list.querySelector('.rev-photo')) {
+        list.innerHTML = '<li class="rev-nophoto">Sem foto: abra a ficha para colocar ou peça para a IA de novo</li>';
+        const box = row.querySelector('input[data-change="rev-pick"]');
+        box.checked = false;
+        row.classList.add('is-off');
+        reviewCount();
+      }
+    },
+    'rev-open'(ctx, el) {
+      closeTopLayer();
+      stopPicking(ctx);
+      ctx.navigate(`fila/${el.dataset.id}`);
+    },
+    async 'rev-agent'(ctx, el) {
+      const row = el.closest('.rev-row');
+      el.disabled = true;
+      await post(`/queue/${encodeURIComponent(el.dataset.id)}/agent`);
+      const box = row.querySelector('input[data-change="rev-pick"]');
+      box.checked = false;
+      box.disabled = true;
+      row.classList.add('is-off');
+      row.querySelector('.rev-head').insertAdjacentHTML('beforeend', tag('Voltou para a IA', 'info'));
+      el.remove();
+      reviewCount();
+      toast('Voltou para a IA preparar de novo. Você recebe um aviso quando ficar pronto.', 'info');
+    },
+    async 'bulk-review-save'(ctx, el) {
+      const mode = el.dataset.mode;
+      const rows = [...document.querySelectorAll('.rev-row')];
+      const buttons = document.querySelectorAll('[data-action="bulk-review-save"]');
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        if (mode === 'approve') {
+          const ids = rows.filter(r => r.querySelector('input[data-change="rev-pick"]:checked')).map(r => r.dataset.rev);
+          if (!ids.length) { closeTopLayer(); return; }
+          const { results } = await post('/queue/bulk-approve', { ids });
+          const ok = results.filter(x => x.ok);
+          const fail = results.filter(x => !x.ok);
+          const onSite = ok.filter(x => x.onSite).length;
+          toast([
+            ok.length ? `${ok.length} aprovado(s)${onSite ? `, ${onSite} já no site` : ''}.` : '',
+            fail.length ? `${fail.length} não deu: ${fail[0].name}: ${fail[0].error}` : ''
+          ].filter(Boolean).join(' '), fail.length ? 'warn' : 'ok');
+        } else {
+          const items = rows.map(r => {
+            const entry = { id: r.dataset.rev, send: !!r.querySelector('input[data-change="rev-pick"]:checked') };
+            const title = r.querySelector('.rev-title input');
+            if (title && title.value.trim() !== r.dataset.title) entry.title = title.value.trim();
+            const before = JSON.parse(r.dataset.refs || '[]');
+            const now = [...r.querySelectorAll('.rev-photo')].map(p => p.dataset.ref);
+            if (r.querySelector('.rev-photos') && now.join('|') !== before.join('|') && title) entry.imageRefs = now;
+            return entry;
+          }).filter(e => e.send || e.title !== undefined || e.imageRefs);
+          if (!items.length) { closeTopLayer(); return; }
+          const { results } = await post('/queue/bulk-send', { items });
+          const sent = results.filter(x => x.ok && x.stage === 'review').length;
+          const saved = results.filter(x => x.ok && x.stage !== 'review').length;
+          const fail = results.filter(x => !x.ok);
+          toast([
+            sent ? `${sent} mandado(s) para aprovação.` : '',
+            saved ? `${saved} salvo(s) sem mandar.` : '',
+            fail.length ? `${fail.length} não deu: ${fail[0].name}: ${fail[0].error}` : ''
+          ].filter(Boolean).join(' '), fail.length ? 'warn' : 'ok');
+        }
+      } finally {
+        buttons.forEach(b => { b.disabled = false; });
+      }
+      closeTopLayer();
+      stopPicking(ctx);
+      ctx.invalidate();
+      await ctx.refresh();
+      ctx.refreshBadges();
     },
     async 'bulk-sell-save'(ctx) {
       const selects = [...document.querySelectorAll('select[data-var]')].filter(s => !s.disabled);
       const changes = selects.filter(s => s.value !== s.dataset.current).map(s => ({ id: s.dataset.var, packageId: s.value }));
-      const prepare = document.getElementById('varPrepare')?.checked === true;
+      const ids = [...ctx.state.picked];
+      const prepare = ctx.data.items.some(i => ctx.state.picked.has(i.id) && i.can?.runAgent);
       if (!changes.length && !prepare) { closeTopLayer(); toast('Nenhuma variação mudou.'); return; }
-      let r = { results: [], agent: null };
-      if (changes.length) r = await post('/queue/bulk-sell-as', { changes, prepare });
-      else r.agent = await post('/queue/bulk-agent', { ids: selects.map(s => s.dataset.var) });
+      const r = await post('/queue/bulk-sell-as', { changes, prepare, ids });
       const ok = r.results.filter(x => x.ok).length;
       const fail = r.results.filter(x => !x.ok);
       closeTopLayer();
@@ -545,9 +666,54 @@ async function loadMedia(search) {
 // Recarrega o quadro e reabre a ficha com os dados novos.
 async function afterChange(ctx, id) {
   ctx.invalidate();
-  await ctx.refresh();
+  // Lista e ficha ao mesmo tempo (antes, uma depois da outra).
+  await Promise.all([ctx.refresh(), view.open(ctx, id)]);
   ctx.refreshBadges();
-  await view.open(ctx, id);
+}
+
+// ---------------------------------------------------------------------------
+// Conferir vários (modo "Marcar vários"): fotos, título e o que falta de cada um numa lista só.
+// mode 'send': quem prepara tira foto errada, corrige o título e manda para aprovação.
+// mode 'approve': quem aprova confere e aprova (já entra no site).
+// ---------------------------------------------------------------------------
+function reviewPhoto(ref, editable) {
+  const remote = /^https:\/\//.test(ref);
+  return `<li class="rev-photo" data-ref="${esc(ref)}">
+    ${remote ? `<img src="${esc(ref)}" alt="" loading="lazy" decoding="async">` : `<span class="photo-file">${icon('image')}</span>`}
+    ${editable ? `<button type="button" class="rev-photo-x" data-action="rev-photo-remove" aria-label="Tirar esta foto" title="Tirar esta foto">${icon('close')}</button>` : ''}
+  </li>`;
+}
+function reviewRow(r, mode) {
+  const editable = mode === 'send' && r.canEdit;
+  const busy = ['pending', 'running'].includes(r.agent?.status);
+  const ready = !r.missing.length && !busy;
+  const agentTag = busy ? tag('IA preparando', 'info') : r.agent?.status === 'done' ? tag('IA preparou', 'ok') : r.agent?.status === 'failed' ? tag('IA não conseguiu', 'danger') : '';
+  return `<li class="rev-row${ready ? '' : ' is-off'}" data-rev="${esc(r.id)}" data-title="${esc(r.title)}" data-refs="${esc(JSON.stringify(r.imageRefs))}">
+    <label class="rev-check"><input type="checkbox" data-change="rev-pick"${ready ? ' checked' : ''}${busy ? ' disabled' : ''} aria-label="${mode === 'send' ? 'Mandar' : 'Aprovar'} ${esc(r.name)}"><span>${mode === 'send' ? 'Mandar' : 'Aprovar'}</span></label>
+    <div class="rev-main">
+      <div class="rev-head"><strong>${esc(r.name)}</strong>${agentTag}${r.sellAs ? tag(r.sellAs, 'neutral') : ''}${r.price != null ? `<span class="mono rev-price">${money(r.price)}</span>` : ''}</div>
+      ${editable ? `<label class="rev-title"><span class="sr-only">Nome no anúncio</span><input type="text" value="${esc(r.title)}" maxlength="160" placeholder="Nome do produto no anúncio"></label>` : `<p class="rev-title-ro">${esc(r.title || 'Sem nome no anúncio ainda')}</p>`}
+      <ul class="rev-photos">${r.imageRefs.map(ref => reviewPhoto(ref, editable)).join('') || '<li class="rev-nophoto">Sem foto</li>'}</ul>
+      ${r.missing.length ? `<p class="rev-missing">Falta: ${esc(r.missing.join(', '))}. <span>Abra a ficha para completar.</span></p>` : ''}
+      ${r.agent?.dimsEstimated ? '<p class="rev-warn">Medidas e peso estimados pela IA: confira com a fita e a balança.</p>' : ''}
+      ${r.agent?.notes ? `<details class="rev-notes"><summary>Recado da IA</summary><p>${esc(r.agent.notes)}</p></details>` : ''}
+      <div class="rev-actions">
+        ${button('Abrir ficha completa', { action: 'rev-open', icon: 'arrow', variant: 'ghost small', data: { id: r.id } })}
+        ${editable && r.canAgent ? button('Pedir para a IA de novo', { action: 'rev-agent', icon: 'sync', variant: 'ghost small', data: { id: r.id } }) : ''}
+      </div>
+    </div>
+  </li>`;
+}
+function reviewCount() {
+  const n = document.querySelectorAll('.rev-row input[data-change="rev-pick"]:checked').length;
+  const mode = document.querySelector('.rev-list')?.dataset.mode;
+  const label = mode === 'approve' ? `Aprovar e publicar ${num(n)}` : `Mandar ${num(n)} para aprovação`;
+  document.querySelectorAll('[data-action="bulk-review-save"]').forEach(b => {
+    const span = b.querySelector('span');
+    if (span) span.textContent = n ? label : (mode === 'approve' ? 'Salvar' : 'Salvar mudanças');
+  });
+  const out = document.getElementById('revCount');
+  if (out) out.textContent = n === 1 ? '1 marcado' : `${num(n)} marcados`;
 }
 
 // Ordem do rodapé: ações destrutivas à esquerda, avanço principal à direita.

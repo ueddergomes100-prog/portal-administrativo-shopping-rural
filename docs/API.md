@@ -45,10 +45,16 @@ Fonte: `server/router.js`. Regras: `server/services/*`. Papéis: `owner`, `manag
 
 | Método | Rota | Quem | O que faz |
 |---|---|---|---|
-| GET | `/queue?stage` | todos | itens com `transitions` e `can` calculados para quem pede |
+| GET | `/queue?stage&lite` | todos | itens com `transitions` e `can` calculados para quem pede. `lite=1` (tela Anúncios): sem descrição, histórico e notas do agente; `content` só com `title` e a 1ª foto |
 | POST | `/queue` | aprovador | coloca à venda: `{productId, channels:[{id, price, promoPrice?}], promoStart?, promoEnd?, priority, notes, campaignId}` — servidor calcula `fee`, `net`, `margin` por canal |
 | POST | `/queue/bulk` | quem prepara¹ | cadastro em grade, até 30: `{items:[{productId, price, content}], publish}` — escolhe (aprovador), grava conteúdo, manda para aprovação e, com `publish` e aprovador, aprova e coloca no site. Devolve `{results:[{productId, ok, id?, stage?, url?, error?}]}`; catálogo refeito uma vez |
 | POST | `/queue/bulk-select` | aprovador | "Mandar preparar" vários, até 30: `{productIds, channels:[id], priority?, notes?, campaignId?}` — cada um entra como "Escolhido" com o preço da loja em cada lugar. Devolve `{results:[{productId, ok, id?, name?, error?}]}` |
+| POST | `/queue/variations` | quem prepara¹ ou aprovador | `{ids}` (até 150) → `{rows:[{id, name, stage, current, blocked, options}], without}` |
+| POST | `/queue/bulk-sell-as` | quem prepara¹ ou aprovador | `{changes:[{id, packageId}], prepare?, ids?}` — troca as variações; com `prepare`, manda TODOS os `ids` em Escolhido/Preparando para o agente (os que a IA já preparou só se a variação mudou) |
+| POST | `/queue/bulk-agent` | quem prepara¹ ou aprovador | `{ids}` → `{queued, skipped}` |
+| POST | `/queue/review-list` | todos | `{ids}` → `{rows:[{id, name, stage, title, imageRefs, price, sellAs, agent, missing[], canEdit, canAgent, canSend, canApprove}]}` (conferir vários) |
+| POST | `/queue/bulk-send` | quem prepara¹ | `{items:[{id, send, title?, imageRefs?}]}` — salva título/fotos e manda os `send` para aprovação; um aviso só. `{results:[{id, ok, name, stage?, error?}]}` |
+| POST | `/queue/bulk-approve` | aprovador | `{ids}` — aprova os que estão em aprovação (entram no site na hora); um aviso só para Vendas na internet. `{results:[{id, ok, name, stage?, onSite?, error?}]}` |
 | GET | `/queue/:id` | todos | item + `mediaCheck` (fotos existem em media/?) |
 | PATCH | `/queue/:id/pricing` | aprovador | mesmos campos (canais, preços, prioridade, campanha) |
 | PATCH | `/queue/:id/content` | quem prepara¹ | `{title, description, seoTitle, seoDescription, category, imageRefs[], siteNotes}` — muda "Selecionado" para "Em preparação" |
