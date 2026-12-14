@@ -57,6 +57,26 @@ function card(item, pick = null) {
   ${pick ? '</label>' : '</button>'}</li>`;
 }
 
+// Filtro por lugar de venda (Site próprio, Shopee, Mercado Livre…); com "só os que faltam", tira os
+// que já estão à venda naquele lugar.
+function filterItems(items, state) {
+  if (!state.channel) return items;
+  return items.filter(i => (i.channels || []).some(c => c.id === state.channel) && (!state.pendingOnly || i.listings?.[state.channel]?.status !== 'done'));
+}
+function inTab(item, tab) { return tab === 'flow' ? QUEUE_FLOW.includes(item.stage) : item.stage === tab; }
+function filterBar(allItems, state) {
+  const channels = [...new Map(allItems.flatMap(i => i.channels || []).map(c => [c.id, c.name])).entries()];
+  if (state.channel && !channels.some(([id]) => id === state.channel)) { state.channel = ''; state.pendingOnly = false; }
+  if (channels.length < 2) return '';
+  const here = allItems.filter(i => inTab(i, state.tab));
+  const count = id => (id ? here.filter(i => (i.channels || []).some(c => c.id === id)).length : here.length);
+  const options = [['', 'Todos'], ...channels];
+  return `<div class="q-filters" role="group" aria-label="Mostrar só os de um lugar de venda">
+    <div class="chips">${options.map(([id, name]) => `<label class="chip"><input type="radio" name="qChannel" value="${esc(id)}" data-change="q-channel"${(state.channel || '') === id ? ' checked' : ''}><span>${esc(name)}<b class="chip-n mono">${num(count(id))}</b></span></label>`).join('')}</div>
+    ${state.channel ? `<label class="check q-pending"><input type="checkbox" data-change="q-pending"${state.pendingOnly ? ' checked' : ''}><span>Só os que ainda faltam colocar à venda lá</span></label>` : ''}
+  </div>`;
+}
+
 // Barra do modo "Marcar vários": quantos estão marcados e o que dá para fazer com eles.
 // `can`: o que quem está olhando consegue fazer com os marcados (calculado na tela).
 function pickBar(n, can = {}) {
@@ -94,7 +114,9 @@ const view = {
   },
 
   render({ user, state, data }) {
-    const items = data.items;
+    const allItems = data.items;
+    const filters = filterBar(allItems, state);
+    const items = filterItems(allItems, state);
     const count = stage => items.filter(i => i.stage === stage).length;
     const lead = {
       owner: 'Aqui estão os produtos que você escolheu para vender na internet. Nada vai para a venda sem a sua aprovação.',
@@ -110,10 +132,10 @@ const view = {
 
     // "Marcar vários": aparece para quem pode mandar ao agente ou trocar variação.
     const bulkCan = {
-      variations: items.some(i => i.can?.changeSellAs),
-      agent: items.some(i => i.can?.runAgent),
-      send: items.some(i => i.can?.editContent),
-      approve: canApprove(user) && items.some(i => i.stage === 'review')
+      variations: allItems.some(i => i.can?.changeSellAs),
+      agent: allItems.some(i => i.can?.runAgent),
+      send: allItems.some(i => i.can?.editContent),
+      approve: canApprove(user) && allItems.some(i => i.stage === 'review')
     };
     const canBulk = Object.values(bulkCan).some(Boolean);
     if (!canBulk) state.picking = false;
@@ -122,7 +144,9 @@ const view = {
     const bulkToggle = canBulk ? `<div class="pick-toggle">${button(state.picking ? 'Parar de marcar' : 'Marcar vários', { action: 'pick-toggle', icon: state.picking ? 'close' : 'check', variant: state.picking ? 'ghost small' : 'small' })}${state.picking ? '<span class="hint">Toque nos anúncios para marcar. Depois use os botões da barra de baixo.</span>' : ''}</div>` : '';
 
     let content;
-    if (!items.length) {
+    if (allItems.length && !items.length) {
+      content = `<section class="panel">${empty({ title: 'Nenhum anúncio neste filtro', text: 'Toque em “Todos” para ver tudo.', ic: 'queue' })}</section>`;
+    } else if (!items.length) {
       content = `<section class="panel">${empty({
         title: 'Nenhum produto escolhido ainda',
         text: user.role === 'owner' ? 'Em Produtos, toque em “Colocar à venda” e escolha onde vender.' : 'Quando o dono escolher produtos para vender, eles aparecem aqui.',
@@ -153,7 +177,7 @@ const view = {
     }
     const how = `<ol class="how" aria-label="Como funciona">${HOW.map(([title, text]) => `<li><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ol>`;
     return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead })}
-      ${how}${tabs}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
+      ${how}${tabs}${filters}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
   },
 
   async open(ctx, id) {
@@ -192,6 +216,15 @@ const view = {
       const files = [...el.files];
       el.value = '';
       await addPhotos(files, rowPhotos(el.closest('.rev-row')));
+    },
+    'q-channel'(ctx, el) {
+      ctx.state.channel = el.value;
+      ctx.state.pendingOnly = false;
+      ctx.rerender();
+    },
+    'q-pending'(ctx, el) {
+      ctx.state.pendingOnly = el.checked;
+      ctx.rerender();
     },
     'rev-pick'(ctx, el) {
       el.closest('.rev-row')?.classList.toggle('is-off', !el.checked);
@@ -232,7 +265,7 @@ const view = {
       ctx.rerender();
     },
     'pick-stage'(ctx, el) {
-      const ids = ctx.data.items.filter(i => i.stage === el.dataset.stage).map(i => i.id);
+      const ids = filterItems(ctx.data.items, ctx.state).filter(i => i.stage === el.dataset.stage).map(i => i.id);
       const all = ids.every(id => ctx.state.picked.has(id));
       ids.forEach(id => (all ? ctx.state.picked.delete(id) : ctx.state.picked.add(id)));
       ctx.rerender();
