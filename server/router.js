@@ -7,7 +7,7 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent } from './services/queue.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs } from './services/queue.js';
 import { runInBackground as runListingAgent, agentEnabled } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
@@ -112,6 +112,7 @@ const routes = [
   ['PATCH', '/api/queue/:id/pricing', async ({ user, params, body }) => ({ item: await updatePricing(user, params.id, body) })],
   ['PATCH', '/api/queue/:id/content', async ({ user, params, body }) => ({ item: await updateContent(user, params.id, body) })],
   ['POST', '/api/queue/:id/transition', async ({ user, params, body }) => ({ item: await transitionQueue(user, params.id, body) })],
+  ['POST', '/api/queue/:id/sell-as', async ({ user, params, body }) => ({ item: await changeSellAs(user, params.id, body) })],
   ['POST', '/api/queue/:id/agent', async ({ user, params }) => ({ item: await requestAgent(user, params.id) })],
   ['POST', '/api/queue/:id/site', async ({ user, params }) => ({ item: await publishToSite(user, params.id) })],
   ['POST', '/api/queue/:id/listings/:channel', async ({ user, params, body }) => ({ item: await recordListing(user, params.id, params.channel, body) })],

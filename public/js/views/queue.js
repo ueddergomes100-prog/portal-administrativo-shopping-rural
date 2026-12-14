@@ -125,7 +125,7 @@ const view = {
     // Produto do UniPlus (com as embalagens) só para quem pode mudar o preço / a forma de venda.
     const [campaigns, channels, product, categories] = await Promise.all([
       ctx.lookup('campaigns').catch(() => []), ctx.lookup('channels'),
-      item.can?.editPricing ? get(`/products/${encodeURIComponent(item.productId)}`).then(r => r.product).catch(() => null) : null,
+      item.can?.editPricing || item.can?.changeSellAs ? get(`/products/${encodeURIComponent(item.productId)}`).then(r => r.product).catch(() => null) : null,
       ctx.lookup('categories').catch(() => null)
     ]);
     if (categories?.length) siteCategories = categories;
@@ -177,6 +177,21 @@ const view = {
       if (note === null) return;
       await post(`/queue/${item.id}/transition`, { to, note });
       toast(`${item.productSnapshot.name}: ${QUEUE_STAGES[to].label}.`);
+      await afterChange(ctx, item.id);
+    },
+
+    async 'change-sell-as'(ctx) {
+      const item = ctx.state.current;
+      const select = document.getElementById('sellAsPick');
+      const option = select.selectedOptions[0];
+      const ok = await confirmDialog({
+        title: 'Trocar a variação?',
+        text: `${esc(item.productSnapshot.name)} vai ser vendido como <strong>${esc(option.textContent)}</strong>. O preço de cada lugar vira o preço da loja dessa variação, e o dono é avisado para conferir ao aprovar.`,
+        confirmLabel: 'Trocar variação'
+      });
+      if (ok === null) return;
+      await post(`/queue/${item.id}/sell-as`, { packageId: select.value });
+      toast('Variação trocada. O dono foi avisado.');
       await afterChange(ctx, item.id);
     },
 
@@ -475,6 +490,19 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
   ${item.notes ? `<blockquote class="note-quote"><span>Recado do dono</span>${esc(item.notes)}</blockquote>` : ''}
   <section class="section"><h3>Onde vender e por quanto</h3>${pricingSummary(item, { showCost: ['owner', 'manager'].includes(ctx.user.role) })}</section>`;
 
+  // Quem prepara (sem o editor de preços) pode corrigir a variação escolhida errada (KG → saco).
+  const sellAsBox = !item.can.editPricing && item.can.changeSellAs && product?.packages?.length ? `
+    <section class="section sell-as-fix">
+      <h3>Vende como</h3>
+      <p class="hint">Se o dono escolheu a variação errada (ex.: KG em vez do saco), troque aqui antes de mandar para aprovação. O preço vira o da loja para a variação escolhida.</p>
+      <div class="inline-actions select-inline">
+        <select id="sellAsPick" aria-label="Variação para vender">
+          <option value=""${!item.sellAs ? ' selected' : ''}>Unidade (${esc(product.unit || 'un')}) · ${money(product.basePrice)}</option>
+          ${product.packages.map(pk => `<option value="${esc(pk.id || pk.unit)}"${item.sellAs?.id === String(pk.id || pk.unit) ? ' selected' : ''}>${esc(pk.description || pk.unit)} com ${num(pk.factor)} ${esc(product.unit || 'un')} · ${money(pk.price)}</option>`).join('')}
+        </select>
+        ${button('Trocar variação', { action: 'change-sell-as', icon: 'sync', variant: 'small' })}
+      </div>
+    </section>` : '';
   const pricing = item.can.editPricing ? `
     <details class="section">
       <summary><h3>Mudar onde vender, preços e prioridade</h3></summary>
@@ -514,6 +542,7 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
                 ${field('widthCm', 'Largura', { type: 'number', min: 0, step: '0.1', value: c.widthCm ?? '' })}
                 ${field('lengthCm', 'Comprimento', { type: 'number', min: 0, step: '0.1', value: c.lengthCm ?? '' })}
               </div>
+              ${item.agent?.dimsEstimated ? notice('<strong>Medidas e peso estimados pela IA.</strong> Confira com a fita métrica e a balança e corrija aqui antes de mandar para aprovação.', 'warn') : ''}
               <small class="hint">Pode deixar em branco: o frete usa uma caixa padrão pelo peso.</small></div>
             ${field('short', 'Resumo curto (aparece na vitrine do site)', { full: true, value: c.short, max: 160, placeholder: 'Ex.: Mix de carnes, sem corantes, 4 fontes de proteína animal.' })}
             ${field('specs', 'Detalhes (um por linha, assim: Nome: valor)', { type: 'textarea', full: true, rows: 4, value: (c.specs || []).map(x => `${x.label}: ${x.value}`).join('\n'), placeholder: 'Porte: Médio e grande\nFase: Adulto' })}
@@ -589,7 +618,7 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
       </ul>` : '<p class="muted">Nada mudou ainda.</p>'}
     </section>`;
 
-  return `${steps}${item.stage === 'blocked' ? notice('Produto pausado. O motivo está no histórico, mais abaixo.', 'danger') : nextStep(item, ctx.workflow)}${facts}${pricing}${agentBox(item)}${content}${publication}${historyHtml}`;
+  return `${steps}${item.stage === 'blocked' ? notice('Produto pausado. O motivo está no histórico, mais abaixo.', 'danger') : nextStep(item, ctx.workflow)}${facts}${sellAsBox}${pricing}${agentBox(item)}${content}${publication}${historyHtml}`;
 }
 
 // O que o agente de IA fez neste anúncio: recados, de onde tirou, quanto custou e o botão de pedir/refazer.
@@ -608,6 +637,7 @@ function agentBox(item) {
       <dl class="facts">
         <div><dt>Preparado</dt><dd>${dateTime(a.finishedAt)}</dd></div>
         <div><dt>Fotos</dt><dd>${num(a.photosKept || 0)} de ${num(a.photosFound || 0)} achadas</dd></div>
+        <div><dt>Medidas da embalagem</dt><dd>${a.dimsEstimated ? tag('Estimadas: conferir', 'warn') : tag('Da internet', 'ok')}</dd></div>
         ${a.costUsd != null ? `<div><dt>Custo</dt><dd class="mono">US$ ${esc(Number(a.costUsd).toFixed(3))}</dd></div>` : ''}
       </dl>
       ${sources ? `<p class="hint">Tirado de:</p><ul class="agent-sources">${sources}</ul>` : ''}`;

@@ -41,7 +41,7 @@ globalThis.fetch = async url => {
 
 const { getStore, C } = await import('../server/store/index.js');
 const agent = await import('../server/services/listing-agent.js');
-const { selectProduct, getQueueItem } = await import('../server/services/queue.js');
+const { selectProduct, getQueueItem, updateContent } = await import('../server/services/queue.js');
 
 // Claude falso: 1ª chamada = pesquisa (pausa uma vez, como numa busca longa); 2ª = o anúncio em JSON.
 const requests = [];
@@ -78,9 +78,9 @@ test('mandou preparar: o agente pesquisa, pega a foto certa e preenche; fica par
   listingAnswer = {
     title: 'Ração Pitty Cães Adultos 15 kg', description: 'Ração completa para cães adultos de todos os portes, com carne e cereais.\n\nOfereça água fresca.',
     short: 'Ração para cães adultos, 15 kg.', brand: 'Pitty', pet: 'cao', siteCategory: 'racao-caes',
-    measureValue: 15, measureUnit: 'kg', weightKg: null, heightCm: 70, widthCm: 45, lengthCm: 12,
+    measureValue: 15, measureUnit: 'kg', weightKg: 15.3, heightCm: 70, widthCm: 45, lengthCm: 12,
     specs: [{ label: 'Fase', value: 'Adulto' }], seoTitle: 'Ração Pitty Cães Adultos 15 kg', seoDescription: 'Ração Pitty para cães adultos.',
-    photos: [1, 2, 9], sameProduct: true, notes: ''
+    photos: [1, 2, 9], dimsEstimated: true, sameProduct: true, notes: ''
   };
 
   const chosen = await selectProduct(owner, { productId: 'p1', channels: [{ id: 'site' }] });
@@ -102,6 +102,16 @@ test('mandou preparar: o agente pesquisa, pega a foto certa e preenche; fica par
   assert.equal(item.agent.usage.calls, 3);
   assert.equal(item.agent.usage.searches, 4);
   assert.ok(item.agent.costUsd > 0.04 && item.agent.costUsd < 0.06, String(item.agent.costUsd));
+  // Medidas da embalagem: nunca em branco; quando estimadas, ficam marcadas e com recado para conferir.
+  assert.deepEqual([item.content.heightCm, item.content.widthCm, item.content.lengthCm, item.content.weightKg], [70, 45, 12, 15.3]);
+  assert.equal(item.agent.dimsEstimated, true);
+  assert.match(item.agent.notes, /ESTIMADOS/);
+  assert.match(requests[0].system, /MEDIDAS:/);
+  assert.ok(requests[2].output_config.format.schema.required.includes('dimsEstimated'));
+  // Quem confere corrigiu a medida: o aviso "estimadas" sai.
+  const fixed = await updateContent(site, chosen.id, { heightCm: 68 });
+  assert.equal(fixed.agent.dimsEstimated, false);
+  assert.equal(fixed.agent.dimsCheckedBy, 'Uedder');
   // A pesquisa usa o modelo econômico com busca e leitura de páginas; o anúncio sai em formato fixo.
   assert.equal(requests[0].model, 'claude-haiku-5-5');
   assert.deepEqual(requests[0].tools.map(t => t.type), ['web_search_20250305', 'web_fetch_20250910']);

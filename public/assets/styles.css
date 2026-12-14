@@ -1327,3 +1327,7 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
 .agent-box .notice { margin-bottom: 10px; }
 .agent-sources { list-style: none; margin: 4px 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .agent-sources a { display: inline-flex; align-items: center; gap: 4px; word-break: break-all; }
+
+/* Trocar a variação (Vende como) na ficha do anúncio */
+.sell-as-fix .select-inline { flex-wrap: wrap; }
+.sell-as-fix select { flex: 1 1 240px; font-weight: 600; }

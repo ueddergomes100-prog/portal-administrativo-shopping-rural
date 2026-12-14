@@ -63,6 +63,8 @@ function decorate(item, user, workflow) {
     transitions: availableTransitions(QUEUE_TRANSITIONS, item.stage, user, { workflow }).map(t => ({ to: t.to, label: t.label, requires: t.requires || null })),
     can: {
       editPricing: isPricer(user) && !['archived', 'blocked'].includes(item.stage),
+      // Trocar a variação (KG → saco, unidade → caixa) antes da aprovação: quem prepara também pode.
+      changeSellAs: (preparer || isPricer(user)) && ['selected', 'preparing'].includes(item.stage),
       editContent: preparer && ['selected', 'preparing'].includes(item.stage),
       publish: preparer && ['approved', 'published'].includes(item.stage),
       runAgent: agentEnabled() && (preparer || canApprove(user)) && ['selected', 'preparing'].includes(item.stage) && !['pending', 'running'].includes(item.agent?.status),
@@ -321,6 +323,36 @@ export async function repriceItem(user, item, input, extra = {}) {
   return decorated(saved, user);
 }
 
+// "Vende como" errado (ex.: o dono escolheu KG e era o saco de 20 kg): quem prepara troca a variação
+// antes de mandar para aprovação. O preço de cada lugar vira o preço da loja da nova variação (o do
+// KG não serve para o saco); o dono é avisado e confere o preço ao aprovar.
+export async function changeSellAs(user, id, input = {}) {
+  const store = getStore();
+  const item = await store.get(C.queue, id);
+  if (!item) throw notFound('Item da fila não encontrado.');
+  const workflow = await getWorkflow();
+  if (!isPricer(user) && !isPreparer(user, workflow)) throw forbidden('Quem troca a variação é quem prepara o anúncio, o dono ou o gerente.');
+  if (!['selected', 'preparing'].includes(item.stage)) throw badRequest('A variação só pode ser trocada antes de mandar para aprovação. Se já foi, peça correção ao dono.');
+  const product = await getProduct(item.productId);
+  const packageId = String(input.packageId ?? '');
+  const pack = packageOf(product, packageId);
+  if (packageId && !pack) throw badRequest('Essa variação não existe mais no UniPlus. Atualize a página.');
+  const sellAs = sellAsOf(pack);
+  if ((sellAs?.id || '') === (item.sellAs?.id || '')) return decorated(item, user);
+  const base = sellingNumbers(product, sellAs).basePrice;
+  const channels = (item.channels || []).map(c => ({ id: c.id, price: base }));
+  const saved = await repriceItem(user, item, { packageId, channels, promoStart: '', promoEnd: '' });
+  const label = sellAs ? `${sellAs.description} (${sellAs.factor} ${product.unit || 'un'})` : `Unidade (${product.unit || 'un'})`;
+  const money = n => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+  await audit(user, { action: 'queue.sell_as', entity: 'queue', entityId: id, summary: `Trocou ${item.productSnapshot.name} para vender como ${label} (${money(base)})` });
+  await notify({
+    to: { approvers: true }, exclude: user.id,
+    title: 'Variação trocada', body: `${nameOf(item)}: ${user.name} trocou para ${label}, ${money(base)} na loja. Confira o preço de cada lugar ao aprovar.`,
+    url: itemUrl(item), tag: `fila-${item.id}`
+  });
+  return saved;
+}
+
 // Conteúdo do anúncio (responsável pelo site). Vale para todos os canais.
 export async function updateContent(user, id, input) {
   const store = getStore();
@@ -340,6 +372,11 @@ export async function updateContent(user, id, input) {
     ...readSiteFields(input, item.content, await siteCategoryIds())
   };
   const patch = { content, updatedAt: now(), updatedBy: user.id };
+  // A pessoa corrigiu as medidas que o agente de IA estimou: o aviso "estimadas" sai.
+  const dimKeys = ['heightCm', 'widthCm', 'lengthCm', 'weightKg'];
+  if (item.agent?.dimsEstimated && user.id !== 'agente-ia' && dimKeys.some(k => (content[k] ?? null) !== (item.content?.[k] ?? null))) {
+    patch.agent = { ...item.agent, dimsEstimated: false, dimsCheckedBy: user.name, dimsCheckedAt: now() };
+  }
   if (item.stage === 'selected') patch.stage = 'preparing';
   const saved = await store.update(C.queue, id, patch);
   await touchCatalog(item, saved);
