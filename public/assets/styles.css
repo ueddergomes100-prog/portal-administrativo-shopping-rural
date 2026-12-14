@@ -1331,3 +1331,22 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
 /* Trocar a variação (Vende como) na ficha do anúncio */
 .sell-as-fix .select-inline { flex-wrap: wrap; }
 .sell-as-fix select { flex: 1 1 240px; font-weight: 600; }
+
+/* Anúncios · "Marcar vários" */
+.pick-toggle { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
+.q-pick { position: relative; cursor: pointer; padding-left: 52px; }
+.q-pick .q-check { position: absolute; left: 16px; top: 18px; width: 24px; height: 24px; margin: 0; accent-color: var(--pasto-600); }
+.q-pick.is-picked { border-color: var(--pasto-600); background: #eaf4ec; box-shadow: 0 0 0 2px var(--pasto-600) inset; }
+.pick-bar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; border-radius: 18px; background: var(--papel); border: 1px solid var(--linha); box-shadow: 0 14px 34px -16px rgba(30, 26, 20, .35); }
+.pick-bar strong { font-size: 1.05rem; }
+.pick-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.var-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 10px; }
+.var-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 44%); gap: 10px 14px; align-items: center; padding: 10px 12px; border: 1px solid var(--linha); border-radius: 14px; }
+.var-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.var-name strong { width: 100%; }
+.var-name small { width: 100%; color: var(--danger-fg); }
+.var-row select { width: 100%; font-weight: 600; }
+.var-prepare { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; }
+.var-prepare input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+@media (max-width: 640px) { .var-row { grid-template-columns: 1fr; } .pick-bar { bottom: 8px; } }
+.board-head [data-action="pick-stage"] { justify-self: start; width: auto; min-height: 40px; }

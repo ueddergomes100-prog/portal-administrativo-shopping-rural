@@ -327,7 +327,7 @@ export async function repriceItem(user, item, input, extra = {}) {
 // em qualquer etapa. O preço de cada lugar vira o preço da loja da nova variação (o do KG não serve
 // para o saco). Já à venda: o site muda na hora e os marketplaces ficam "atualizar anúncio".
 // Em promoção não troca (o preço da promoção era da variação antiga). O dono é sempre avisado.
-export async function changeSellAs(user, id, input = {}) {
+export async function changeSellAs(user, id, input = {}, { silent = false } = {}) {
   const store = getStore();
   const item = await store.get(C.queue, id);
   if (!item) throw notFound('Item da fila não encontrado.');
@@ -349,6 +349,7 @@ export async function changeSellAs(user, id, input = {}) {
   const label = sellAs ? `${sellAs.description} (${sellAs.factor} ${product.unit || 'un'})` : `Unidade (${product.unit || 'un'})`;
   const money = n => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
   await audit(user, { action: 'queue.sell_as', entity: 'queue', entityId: id, summary: `Trocou ${item.productSnapshot.name} para vender como ${label} (${money(base)})` });
+  if (silent) return saved;
   await notify({
     to: { approvers: true }, exclude: user.id,
     title: 'Variação trocada',
@@ -358,6 +359,98 @@ export async function changeSellAs(user, id, input = {}) {
     url: itemUrl(item), tag: `fila-${item.id}`
   });
   return saved;
+}
+
+// ---------------------------------------------------------------------------
+// Vários de uma vez (tela Anúncios, "Marcar vários")
+// ---------------------------------------------------------------------------
+const BULK_IDS_MAX = 60;
+function readIds(value) {
+  const ids = [...new Set((Array.isArray(value) ? value : []).map(id => String(id ?? '').trim()).filter(Boolean))];
+  if (!ids.length) throw badRequest('Marque pelo menos um anúncio.');
+  if (ids.length > BULK_IDS_MAX) throw badRequest(`Marque no máximo ${BULK_IDS_MAX} anúncios de cada vez.`);
+  return ids;
+}
+
+// As variações de cada anúncio marcado, para trocar todas numa lista só.
+export async function variationsFor(user, input = {}) {
+  const ids = readIds(input.ids);
+  const store = getStore();
+  const today = todayInSaoPaulo();
+  const rows = [];
+  let without = 0;
+  for (const id of ids) {
+    const item = await store.get(C.queue, id);
+    if (!item) continue;
+    const product = await getProduct(item.productId).catch(() => null);
+    if (!product?.packages?.length) { without++; continue; }
+    let blocked = '';
+    if (item.stage === 'archived') blocked = 'Guardado';
+    else if (item.promotion && (item.promotion.end || '') >= today) blocked = `Na promoção "${item.promotion.name}"`;
+    else if ((item.channels || []).some(c => c.promoPrice != null) && (item.promoEnd || '9999-12-31') >= today) blocked = 'Tem preço de promoção';
+    rows.push({
+      id, name: item.productSnapshot?.name || 'Produto', stage: item.stage, current: item.sellAs?.id || '', blocked,
+      options: [
+        { value: '', label: `Unidade (${product.unit || 'un'})`, price: product.basePrice },
+        ...product.packages.map(p => ({ value: String(p.id || p.unit), label: `${p.description || p.unit} com ${p.factor} ${product.unit || 'un'}`, price: p.price ?? product.basePrice * p.factor }))
+      ]
+    });
+  }
+  return { rows, without };
+}
+
+// Troca a variação de vários; com "prepare", manda os que estão em preparo para o agente de IA.
+// Um aviso só para o dono no fim.
+export async function bulkSellAs(user, input = {}) {
+  const changes = (Array.isArray(input.changes) ? input.changes : []).slice(0, BULK_IDS_MAX);
+  const results = [];
+  const changed = [];
+  for (const change of changes) {
+    const id = String(change?.id ?? '');
+    try {
+      const before = await getStore().get(C.queue, id);
+      const saved = await changeSellAs(user, id, { packageId: change.packageId ?? '' }, { silent: true });
+      if ((before?.sellAs?.id || '') !== (saved.sellAs?.id || '')) changed.push(saved);
+      results.push({ id, ok: true, name: saved.productSnapshot.name, sellAs: saved.sellAs?.description || 'Unidade' });
+    } catch (error) {
+      results.push({ id, ok: false, error: error.message });
+    }
+  }
+  if (changed.length) {
+    const live = changed.filter(i => ['approved', 'published'].includes(i.stage)).length;
+    await notify({
+      to: { approvers: true }, exclude: user.id,
+      title: changed.length === 1 ? 'Variação trocada' : `${changed.length} variações trocadas`,
+      body: `${user.name} trocou: ${shortList(changed.map(nameOf))}.${live ? ' Os que já estão à venda passaram ao preço novo no site.' : ''} Confira os preços.`,
+      url: '/#/fila', tag: 'fila-variacoes'
+    });
+  }
+  let agent = null;
+  if (input.prepare === true && agentEnabled()) agent = await bulkAgent(user, { ids: changes.map(c => String(c?.id ?? '')).filter(Boolean) }, { quiet: true });
+  return { results, agent };
+}
+
+// "Preparar com IA" de vários: só os que estão em Escolhido/Preparando e ainda não estão com o agente.
+export async function bulkAgent(user, input = {}, { quiet = false } = {}) {
+  if (!agentEnabled()) throw badRequest('O agente de IA ainda não está ligado. Falta a chave ANTHROPIC_API_KEY na Vercel.');
+  const workflow = await getWorkflow();
+  if (!isPreparer(user, workflow) && !canApprove(user)) throw forbidden('Quem pede para o agente preparar é a pessoa de Vendas na internet, o dono ou o gerente.');
+  const ids = readIds(input.ids);
+  const store = getStore();
+  const queued = [];
+  const skipped = [];
+  for (const id of ids) {
+    const item = await store.get(C.queue, id);
+    if (!item) continue;
+    if (!['selected', 'preparing'].includes(item.stage)) { if (!quiet) skipped.push({ id, name: nameOf(item), reason: 'já passou da etapa de preparo' }); continue; }
+    if (['pending', 'running'].includes(item.agent?.status)) { skipped.push({ id, name: nameOf(item), reason: 'o agente já está preparando' }); continue; }
+    queued.push(item);
+  }
+  if (queued.length) {
+    await queueForAgent(queued, { by: user.name });
+    await audit(user, { action: 'queue.agent_bulk', entity: 'queue', summary: `Pediu para o agente de IA preparar ${queued.length} anúncio(s): ${shortList(queued.map(nameOf))}` });
+  }
+  return { queued: queued.length, skipped };
 }
 
 // Conteúdo do anúncio (responsável pelo site). Vale para todos os canais.

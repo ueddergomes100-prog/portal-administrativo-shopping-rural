@@ -39,19 +39,41 @@ function agentTag(item) {
   return '';
 }
 
-function card(item) {
+// `pick`: no modo "Marcar vários", o conjunto dos marcados (o cartão vira caixinha em vez de abrir).
+function card(item, pick = null) {
   const urgent = ['Alta', 'Urgente'].includes(item.priority);
   const failed = listingsOf(item).some(l => l.listing.status === 'failed');
   const first = item.channels?.[0];
-  return `<li><button class="q-card${failed ? ' has-error' : ''}" data-action="open" data-id="${esc(item.id)}">
+  const open = pick
+    ? `<li><label class="q-card q-pick${pick.has(item.id) ? ' is-picked' : ''}${failed ? ' has-error' : ''}"><input type="checkbox" class="q-check" data-change="pick" value="${esc(item.id)}"${pick.has(item.id) ? ' checked' : ''} aria-label="Marcar ${esc(item.productSnapshot.name)}">`
+    : `<li><button class="q-card${failed ? ' has-error' : ''}" data-action="open" data-id="${esc(item.id)}">`;
+  return `${open}
     <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${agentTag(item)}</span>
     <strong class="q-title">${esc(item.productSnapshot.name)}</strong>
     ${first ? `<span class="q-price"><span class="mono">${money(first.price)}</span>${first.promoPrice ? `<span class="q-promo mono">na promoção ${money(first.promoPrice)}</span>` : ''}</span>` : ''}
     <span class="q-channels" aria-label="Onde vai vender">${listingsOf(item).map(({ channel, listing }) => `<span class="q-chan${listing.status === 'done' ? ' is-done' : ''}">${listing.status === 'done' ? icon('check') : ''}${esc(channel.name)}</span>`).join('')}</span>
     <span class="q-foot">Atualizado ${esc(relative(item.updatedAt))} · código ${esc(item.productSnapshot.sku || '—')}</span>
-    <span class="q-open">Abrir ${icon('arrow')}</span>
-  </button></li>`;
+    ${pick ? '' : `<span class="q-open">Abrir ${icon('arrow')}</span>`}
+  ${pick ? '</label>' : '</button>'}</li>`;
 }
+
+// Barra do modo "Marcar vários": quantos estão marcados e o que dá para fazer com eles.
+function pickBar(n) {
+  return `<div class="pick-bar" role="region" aria-label="O que fazer com os marcados">
+    <strong id="pickCount">${n === 1 ? '1 marcado' : `${num(n)} marcados`}</strong>
+    <div class="pick-actions">
+      ${button('Conferir variações', { action: 'bulk-variations', icon: 'sync', variant: 'small', disabled: !n })}
+      ${button('Preparar com IA', { action: 'bulk-agent', icon: 'image', variant: 'primary small', disabled: !n })}
+    </div>
+  </div>`;
+}
+function refreshPickBar(ctx) {
+  const n = ctx.state.picked?.size || 0;
+  const count = document.getElementById('pickCount');
+  if (count) count.textContent = n === 1 ? '1 marcado' : `${num(n)} marcados`;
+  document.querySelectorAll('.pick-bar [data-action]').forEach(b => { b.disabled = !n; });
+}
+function stopPicking(ctx) { ctx.state.picking = false; ctx.state.picked = new Set(); }
 
 const view = {
   id: 'fila',
@@ -82,6 +104,13 @@ const view = {
       return `<button role="tab" class="tab${state.tab === key ? ' is-active' : ''}" aria-selected="${state.tab === key}" data-action="tab" data-tab="${key}">${label} <span class="mono">${num(n)}</span></button>`;
     }).join('')}</div>`;
 
+    // "Marcar vários": aparece para quem pode mandar ao agente ou trocar variação.
+    const canBulk = items.some(i => i.can?.runAgent || i.can?.changeSellAs);
+    if (!canBulk) state.picking = false;
+    state.picked ??= new Set();
+    const pick = state.picking ? state.picked : null;
+    const bulkToggle = canBulk ? `<div class="pick-toggle">${button(state.picking ? 'Parar de marcar' : 'Marcar vários', { action: 'pick-toggle', icon: state.picking ? 'close' : 'check', variant: state.picking ? 'ghost small' : 'small' })}${state.picking ? '<span class="hint">Toque nos anúncios para marcar. Depois use os botões da barra de baixo.</span>' : ''}</div>` : '';
+
     let content;
     if (!items.length) {
       content = `<section class="panel">${empty({
@@ -101,19 +130,20 @@ const view = {
           <header class="board-head tone-${s.tone}">
             <h2 id="col-${stage}">${esc(s.label)} <span class="board-count">${num(list.length)}</span></h2>
             ${mine ? '<span class="yours-pill">Precisa de você</span>' : ''}
+            ${pick && list.length ? button(list.every(i => pick.has(i.id)) ? 'Desmarcar todos' : 'Marcar todos', { action: 'pick-stage', variant: 'ghost small', data: { stage } }) : ''}
             <p class="board-hint">${esc(s.hint)}</p>
           </header>
-          ${list.length ? `<ul class="board-list">${list.map(card).join('')}</ul>` : ''}
+          ${list.length ? `<ul class="board-list">${list.map(i => card(i, pick)).join('')}</ul>` : ''}
         </section>`;
       }).join('')}</div>`;
     } else {
       const list = items.filter(i => i.stage === state.tab);
-      content = list.length ? `<section class="panel flush"><ul class="board-list as-rows">${list.map(card).join('')}</ul></section>`
+      content = list.length ? `<section class="panel flush"><ul class="board-list as-rows">${list.map(i => card(i, pick)).join('')}</ul></section>`
         : `<section class="panel">${empty({ title: state.tab === 'blocked' ? 'Nenhum produto pausado' : 'Nenhum produto guardado', ic: 'archive' })}</section>`;
     }
     const how = `<ol class="how" aria-label="Como funciona">${HOW.map(([title, text]) => `<li><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ol>`;
     return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead })}
-      ${how}${tabs}${content}`;
+      ${how}${tabs}${bulkToggle}${content}${pick ? pickBar(pick.size) : ''}`;
   },
 
   async open(ctx, id) {
@@ -139,6 +169,11 @@ const view = {
 
   changes: {
     ...pricingChanges,
+    pick(ctx, el) {
+      if (el.checked) ctx.state.picked.add(el.value); else ctx.state.picked.delete(el.value);
+      el.closest('.q-pick')?.classList.toggle('is-picked', el.checked);
+      refreshPickBar(ctx);
+    },
     // Fotos escolhidas no computador: passam pelo estúdio, sobem e já entram na lista (salvar grava no anúncio).
     async 'upload-photos'(ctx, el) {
       const files = [...el.files];
@@ -161,6 +196,70 @@ const view = {
 
   actions: {
     tab(ctx, el) { ctx.state.tab = el.dataset.tab; ctx.state.focus = null; ctx.rerender(); },
+
+    'pick-toggle'(ctx) {
+      const on = !ctx.state.picking;
+      stopPicking(ctx);
+      ctx.state.picking = on;
+      ctx.rerender();
+    },
+    'pick-stage'(ctx, el) {
+      const ids = ctx.data.items.filter(i => i.stage === el.dataset.stage).map(i => i.id);
+      const all = ids.every(id => ctx.state.picked.has(id));
+      ids.forEach(id => (all ? ctx.state.picked.delete(id) : ctx.state.picked.add(id)));
+      ctx.rerender();
+    },
+    async 'bulk-agent'(ctx) {
+      const ids = [...ctx.state.picked];
+      const ok = await confirmDialog({
+        title: 'Preparar com IA?',
+        text: `O agente vai preparar fotos e texto de <strong>${num(ids.length)} anúncio(s)</strong>. Os que já passaram da etapa de preparo ficam de fora. Leva uns 2 minutos por produto; você recebe um aviso quando ficarem prontos.`,
+        confirmLabel: 'Preparar com IA'
+      });
+      if (ok === null) return;
+      const r = await post('/queue/bulk-agent', { ids });
+      toast(r.queued ? `${r.queued} foram para o agente de IA.${r.skipped.length ? ` ${r.skipped.length} ficaram de fora (já preparados ou passaram da etapa).` : ''}` : 'Nenhum dos marcados pode ir para o agente agora (já passaram da etapa de preparo ou já estão com ele).');
+      stopPicking(ctx);
+      ctx.invalidate();
+      await ctx.refresh();
+    },
+    async 'bulk-variations'(ctx) {
+      const { rows, without } = await post('/queue/variations', { ids: [...ctx.state.picked] });
+      if (!rows.length) { toast('Nenhum dos marcados tem variação no UniPlus (caixa, saco…).'); return; }
+      openModal({
+        title: 'Conferir variações',
+        size: 'wide',
+        body: `<p class="hint">Escolha como cada produto é vendido. Ao trocar, o preço de cada lugar vira o da loja para a variação escolhida, e o dono recebe um aviso.${without ? ` ${without} dos marcados não têm variação e não aparecem aqui.` : ''}</p>
+          <ul class="var-list">${rows.map(r => `<li class="var-row">
+            <div class="var-name"><strong>${esc(r.name)}</strong>${statusTag(QUEUE_STAGES, r.stage)}${r.blocked ? `<small class="danger-text">${esc(r.blocked)}: não dá para trocar</small>` : ''}</div>
+            <div class="select-inline"><select data-var="${esc(r.id)}" data-current="${esc(r.current)}" aria-label="Variação de ${esc(r.name)}"${r.blocked ? ' disabled' : ''}>
+              ${r.options.map(o => `<option value="${esc(o.value)}"${o.value === r.current ? ' selected' : ''}>${esc(o.label)} · ${money(o.price)}</option>`).join('')}
+            </select></div>
+          </li>`).join('')}</ul>
+          <label class="check var-prepare"><input type="checkbox" id="varPrepare" checked><span>Depois de trocar, preparar com IA os que estão em <strong>Escolhido</strong> ou <strong>Preparando</strong></span></label>`,
+        footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button>${button('Salvar trocas', { action: 'bulk-sell-save', icon: 'check', variant: 'primary' })}`
+      });
+    },
+    async 'bulk-sell-save'(ctx) {
+      const selects = [...document.querySelectorAll('select[data-var]')].filter(s => !s.disabled);
+      const changes = selects.filter(s => s.value !== s.dataset.current).map(s => ({ id: s.dataset.var, packageId: s.value }));
+      const prepare = document.getElementById('varPrepare')?.checked === true;
+      if (!changes.length && !prepare) { closeTopLayer(); toast('Nenhuma variação mudou.'); return; }
+      let r = { results: [], agent: null };
+      if (changes.length) r = await post('/queue/bulk-sell-as', { changes, prepare });
+      else r.agent = await post('/queue/bulk-agent', { ids: selects.map(s => s.dataset.var) });
+      const ok = r.results.filter(x => x.ok).length;
+      const fail = r.results.filter(x => !x.ok);
+      closeTopLayer();
+      toast([
+        changes.length ? `${ok} variação(ões) trocada(s).` : '',
+        fail.length ? `${fail.length} não deu: ${fail[0].error}` : '',
+        r.agent?.queued ? `${r.agent.queued} foram para o agente de IA.` : ''
+      ].filter(Boolean).join(' '));
+      stopPicking(ctx);
+      ctx.invalidate();
+      await ctx.refresh();
+    },
     open(ctx, el) { ctx.navigate(`fila/${el.dataset.id}`); },
 
     async transition(ctx, el) {
