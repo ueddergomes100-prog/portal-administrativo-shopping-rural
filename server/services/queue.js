@@ -380,10 +380,14 @@ export async function variationsFor(user, input = {}) {
   const today = todayInSaoPaulo();
   const rows = [];
   let without = 0;
-  for (const id of ids) {
+  // Lê todos ao mesmo tempo (um por um demorava ~10 s com 60 anúncios).
+  const loaded = await Promise.all(ids.map(async id => {
     const item = await store.get(C.queue, id);
-    if (!item) continue;
-    const product = await getProduct(item.productId).catch(() => null);
+    return item ? { id, item, product: await getProduct(item.productId).catch(() => null) } : null;
+  }));
+  for (const entry of loaded) {
+    if (!entry) continue;
+    const { id, item, product } = entry;
     if (!product?.packages?.length) { without++; continue; }
     let blocked = '';
     if (item.stage === 'archived') blocked = 'Guardado';

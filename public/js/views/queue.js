@@ -230,8 +230,13 @@ const view = {
       ctx.invalidate();
       await ctx.refresh();
     },
-    async 'bulk-variations'(ctx) {
-      const { rows, without } = await post('/queue/variations', { ids: [...ctx.state.picked] });
+    async 'bulk-variations'(ctx, el) {
+      el.disabled = true;
+      const label = el.querySelector('span')?.textContent;
+      if (el.querySelector('span')) el.querySelector('span').textContent = 'Buscando as variações…';
+      let rows, without;
+      try { ({ rows, without } = await post('/queue/variations', { ids: [...ctx.state.picked] })); }
+      finally { el.disabled = false; if (el.querySelector('span')) el.querySelector('span').textContent = label; }
       if (!rows.length) { toast('Nenhum dos marcados tem variação no UniPlus (caixa, saco…).'); return; }
       openModal({
         title: 'Conferir variações',
