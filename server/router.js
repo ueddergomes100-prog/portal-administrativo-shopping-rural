@@ -7,7 +7,8 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect } from './services/queue.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent } from './services/queue.js';
+import { runInBackground as runListingAgent, agentEnabled } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
   siteContact, siteNewsletter, siteRestockAlert
@@ -111,6 +112,7 @@ const routes = [
   ['PATCH', '/api/queue/:id/pricing', async ({ user, params, body }) => ({ item: await updatePricing(user, params.id, body) })],
   ['PATCH', '/api/queue/:id/content', async ({ user, params, body }) => ({ item: await updateContent(user, params.id, body) })],
   ['POST', '/api/queue/:id/transition', async ({ user, params, body }) => ({ item: await transitionQueue(user, params.id, body) })],
+  ['POST', '/api/queue/:id/agent', async ({ user, params }) => ({ item: await requestAgent(user, params.id) })],
   ['POST', '/api/queue/:id/site', async ({ user, params }) => ({ item: await publishToSite(user, params.id) })],
   ['POST', '/api/queue/:id/listings/:channel', async ({ user, params, body }) => ({ item: await recordListing(user, params.id, params.channel, body) })],
   ['DELETE', '/api/queue/:id/listings/:channel', async ({ user, params }) => ({ item: await removeListing(user, params.id, params.channel) })],
@@ -161,7 +163,10 @@ const routes = [
   ['GET', '/api/cron/metrics', async ({ req }) => {
     if (config.cronSecret) checkToken(req, {}, config.cronSecret, 'CRON_SECRET');
     else if (!String(req.headers['user-agent'] || '').startsWith('vercel-cron/')) throw forbidden('Esta rota é do agendador da Vercel.');
-    return { synced: await syncAllMetrics({ minAgeHours: config.cronSecret ? 1 : 6 }) };
+    const synced = await syncAllMetrics({ minAgeHours: config.cronSecret ? 1 : 6 });
+    // Anúncios que ficaram na fila do agente de IA (ninguém abriu a tela desde então).
+    if (agentEnabled()) await runListingAgent();
+    return { synced };
   }, { auth: 'public' }],
 
   // Entrada de leads: ferramentas externas e Meta Lead Ads

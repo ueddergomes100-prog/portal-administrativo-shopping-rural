@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { getStore, C } from '../store/index.js';
 import { INTEGRATIONS } from '../../public/shared/domain.js';
 import { badRequest } from '../http.js';
+import { agentMonthUsage } from './listing-agent.js';
 
 // UniPlus: no servidor da loja o portal lê a API direto (UNIPLUS_API_URL); na Vercel quem manda os
 // produtos é o conector na máquina da loja, autenticado com CONNECTOR_TOKEN.
@@ -25,7 +26,8 @@ const configured = {
   ga4: () => !!(config.ga4.propertyId && config.ga4.credentials),
   googleads: () => !!(config.googleAds.customerId && config.googleAds.developerToken && config.googleAds.clientId && config.googleAds.clientSecret && config.googleAds.refreshToken),
   metaads: () => !!(config.metaAds.accountId && config.metaAds.accessToken),
-  leads: () => !!config.leadsWebhookToken
+  leads: () => !!config.leadsWebhookToken,
+  agent: () => !!config.agent.apiKey
 };
 const partially = {
   uniplus: () => false,
@@ -33,11 +35,12 @@ const partially = {
   ga4: () => !!config.ga4.propertyId,
   googleads: () => !!config.googleAds.customerId,
   metaads: () => !!config.metaAds.accountId,
-  leads: () => false
+  leads: () => false,
+  agent: () => false
 };
 
 // Integrações com código de comunicação pronto.
-const IMPLEMENTED = new Set(['uniplus', 'site', 'ga4', 'googleads', 'metaads', 'leads']);
+const IMPLEMENTED = new Set(['uniplus', 'site', 'ga4', 'googleads', 'metaads', 'leads', 'agent']);
 
 export async function setIntegrationState(id, patch) {
   const store = getStore();
@@ -47,6 +50,8 @@ export async function setIntegrationState(id, patch) {
 
 export async function listIntegrations() {
   const saved = Object.fromEntries((await getStore().list(C.integrations)).map(doc => [doc.id, doc]));
+  // Agente de IA: quantos anúncios preparou e quanto gastou no mês (pela tabela de preços, em dólar).
+  const agentUsage = config.agent.apiKey ? await agentMonthUsage() : null;
   return Object.entries(INTEGRATIONS).map(([id, meta]) => {
     const state = saved[id] || {};
     const hasCredentials = configured[id]();
@@ -78,7 +83,8 @@ export async function listIntegrations() {
       settings: state.settings || {},
       // Só os NOMES das variáveis que faltam, nunca valores. Ligado = nada faltando.
       missingEnv: hasCredentials ? [] : env.filter(name => !process.env[name]),
-      ...(id === 'ga4' && config.ga4.credentials ? { accessEmail: serviceEmail(config.ga4.credentials) } : {})
+      ...(id === 'ga4' && config.ga4.credentials ? { accessEmail: serviceEmail(config.ga4.credentials) } : {}),
+      ...(id === 'agent' && agentUsage ? { usage: agentUsage } : {})
     };
   });
 }
@@ -90,7 +96,8 @@ const EDITABLE = {
   ga4: ['notes'],
   googleads: ['notes'],
   metaads: ['notes'],
-  leads: ['notes']
+  leads: ['notes'],
+  agent: ['notes']
 };
 
 export async function updateIntegrationSettings(id, input) {

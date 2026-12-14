@@ -9,6 +9,7 @@ const HELP = {
   ga4: '1) No Google Cloud do projeto do portal, ative a “Google Analytics Data API”. 2) No Google Analytics, em Administrador › Gerenciamento de acesso à propriedade, dê acesso de Leitor ao e-mail mostrado acima. 3) Coloque o número da propriedade (Administrador › Detalhes da propriedade) em GA4_PROPERTY_ID na Vercel e publique de novo. O site precisa ter a tag do Analytics instalada.',
   googleads: 'Requer developer token aprovado, ID do cliente, app OAuth (client id/secret) e refresh token da conta de anúncios.',
   metaads: 'No Gerenciador de Negócios da Meta, crie um usuário do sistema, dê a ele acesso à conta de anúncios e gere um token com a permissão ads_read. Coloque na Vercel META_AD_ACCOUNT_ID (o número da conta de anúncios) e META_ACCESS_TOKEN, e publique de novo. Para trazer os contatos dos formulários do Facebook/Instagram, um token da página com leads_retrieval.',
+  agent: '1) Crie uma conta em console.anthropic.com (a empresa do Claude), coloque crédito em Billing e, se quiser, um limite de gasto por mês em Limits. 2) Em API Keys, crie uma chave. 3) Coloque a chave em ANTHROPIC_API_KEY na Vercel e publique de novo. Daí em diante, cada produto que o dono manda preparar é pesquisado pelo agente (fotos e texto) e chega para a pessoa de Vendas na internet conferir. O modelo usado é o econômico (claude-haiku-5-5); para trocar, AGENT_MODEL.',
   leads: 'Defina LEADS_WEBHOOK_TOKEN no servidor. Ferramentas externas enviam leads para /api/leads/inbound com esse token (detalhes em Resultados).'
 };
 
@@ -31,6 +32,8 @@ export default {
         <dl class="facts">
           <div><dt>Última atualização</dt><dd>${i.lastSyncAt ? `${esc(relative(i.lastSyncAt))} <small>${dateTime(i.lastSyncAt)}</small>` : 'Ainda não'}</dd></div>
           ${i.itemCount !== null ? `<div><dt>Itens recebidos da última vez</dt><dd class="mono">${num(i.itemCount)}</dd></div>` : ''}
+          ${i.usage ? `<div><dt>Anúncios preparados este mês</dt><dd class="mono">${num(i.usage.items)}${i.usage.failed ? ` <small>(${i.usage.failed === 1 ? '1 não deu certo' : `${num(i.usage.failed)} não deram certo`})</small>` : ''}</dd></div>
+            <div><dt>Gasto do agente este mês</dt><dd class="mono">US$ ${esc(i.usage.usd.toFixed(2))} <small>(cerca de R$ ${esc((i.usage.usd * 5.6).toFixed(2).replace('.', ','))})</small></dd></div>` : ''}
           ${i.settings?.storeUrl ? `<div><dt>Endereço</dt><dd><a href="${esc(i.settings.storeUrl)}" target="_blank" rel="noopener noreferrer">${esc(i.settings.storeUrl)} ${icon('external')}</a></dd></div>` : ''}
         </dl>
         ${i.lastError ? notice(`<strong>Problema${i.lastErrorAt ? ' ' + esc(relative(i.lastErrorAt)) : ''}:</strong> ${esc(i.lastError)}`, 'danger') : ''}

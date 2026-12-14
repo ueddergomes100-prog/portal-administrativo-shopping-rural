@@ -12,6 +12,7 @@ import { notify, shortList } from './push.js';
 import { config } from '../config.js';
 import { siteProductUrl, touchCatalog, withDeferredCatalog } from './catalog.js';
 import { siteCategoryIds } from './categories.js';
+import { agentEnabled, queueForAgent, hasWaitingAgent, runInBackground } from './listing-agent.js';
 import {
   QUEUE_STAGES, QUEUE_TRANSITIONS, PRIORITIES, availableTransitions, findTransition, roleMatches, canApprove, channelFees, marginOf, slugify,
   SITE_PETS, SITE_UNITS, SITE_TAGS, isPreparer
@@ -36,6 +37,8 @@ export async function listQueue(user, { stage } = {}) {
   if (user.role === 'site') items = items.filter(i => i.stage !== 'archived');
   if (user.role === 'marketing') items = items.filter(i => !['archived', 'blocked'].includes(i.stage));
   if (stage) items = items.filter(i => i.stage === stage);
+  // Sobrou anúncio na fila do agente de IA (a chamada anterior acabou o tempo): continua agora.
+  if (hasWaitingAgent(items)) runInBackground();
   const workflow = await getWorkflow();
   return items.map(item => decorate(item, user, workflow));
 }
@@ -62,6 +65,7 @@ function decorate(item, user, workflow) {
       editPricing: isPricer(user) && !['archived', 'blocked'].includes(item.stage),
       editContent: preparer && ['selected', 'preparing'].includes(item.stage),
       publish: preparer && ['approved', 'published'].includes(item.stage),
+      runAgent: agentEnabled() && (preparer || canApprove(user)) && ['selected', 'preparing'].includes(item.stage) && !['pending', 'running'].includes(item.agent?.status),
       siteUrl: config.store.publicUrl || ''
     }
   };
@@ -133,7 +137,7 @@ function packageOf(product, packageId) {
   if (!pack) throw badRequest('Essa forma de venda não existe mais no sistema da loja. Atualize a página e escolha de novo.');
   return pack;
 }
-const sellAsOf = pack => (pack ? { id: String(pack.id || pack.unit), unit: pack.unit, description: pack.description || pack.unit, factor: Number(pack.factor) || 1 } : null);
+const sellAsOf = pack => (pack ? { id: String(pack.id || pack.unit), unit: pack.unit, description: pack.description || pack.unit, factor: Number(pack.factor) || 1, ...(pack.barcode ? { barcode: String(pack.barcode) } : {}) } : null);
 function sellingNumbers(product, sellAs) {
   if (!sellAs) return { basePrice: product.basePrice, cost: product.cost ?? null, stock: product.stock };
   const pack = (product.packages || []).find(p => String(p.id || p.unit) === sellAs.id);
@@ -181,8 +185,26 @@ export async function selectProduct(user, input, { silent = false } = {}) {
     action: 'queue.select', entity: 'queue', entityId: saved.id,
     summary: `Escolheu ${product.name} para ${pricing.channels.map(c => c.name).join(', ')}`, after: item
   });
-  if (!silent) await notifyToPrepare(user, [saved]);
+  if (silent) return decorated(saved, user);
+  // Com o agente de IA ligado, ele prepara e a pessoa de Vendas na internet é avisada quando ficar pronto.
+  if (await queueForAgent([saved], { by: user.name })) return decorated((await store.get(C.queue, saved.id)) || saved, user);
+  await notifyToPrepare(user, [saved]);
   return decorated(saved, user);
+}
+
+// Botão "Preparar com IA" / "Tentar de novo" na ficha do anúncio.
+export async function requestAgent(user, id) {
+  const store = getStore();
+  const item = await store.get(C.queue, id);
+  if (!item) throw notFound('Item da fila não encontrado.');
+  if (!agentEnabled()) throw badRequest('O agente de IA ainda não está ligado. Falta a chave ANTHROPIC_API_KEY na Vercel.');
+  const workflow = await getWorkflow();
+  if (!isPreparer(user, workflow) && !canApprove(user)) throw forbidden('Quem pede para o agente preparar é a pessoa de Vendas na internet, o dono ou o gerente.');
+  if (!['selected', 'preparing'].includes(item.stage)) throw badRequest('O agente só prepara anúncios nas etapas "Escolhido" ou "Preparando".');
+  if (['pending', 'running'].includes(item.agent?.status)) throw conflict('O agente já está preparando este anúncio.');
+  await queueForAgent([item], { by: user.name });
+  await audit(user, { action: 'queue.agent', entity: 'queue', entityId: id, summary: `Pediu para o agente de IA preparar ${item.productSnapshot.name}` });
+  return decorated(await store.get(C.queue, id), user);
 }
 
 // ---------------------------------------------------------------------------
@@ -220,9 +242,15 @@ async function notifyToApprove(user, items) {
 async function notifyStage(user, before, after, note) {
   if (after.stage === 'review') return notifyToApprove(user, [after]);
   if (before.stage === 'review' && ['approved', 'published'].includes(after.stage)) {
+    // O site entra sozinho na aprovação; o que sobra para a equipe são os marketplaces.
+    const onSite = (after.channels || []).some(c => c.integration === 'site' && after.listings?.[c.id]?.status === 'done');
+    const others = (after.channels || []).filter(c => c.integration !== 'site' && after.listings?.[c.id]?.status !== 'done').map(c => c.name);
+    const body = onSite
+      ? `${nameOf(after)}: ${user.name} aprovou e já está no site.${others.length ? ` Falta anunciar em ${others.join(' e ')}.` : ''}`
+      : `${nameOf(after)}: ${user.name} aprovou. Pode colocar à venda.`;
     return notify({
       to: { roles: ['site'] }, exclude: user.id,
-      title: 'Anúncio aprovado', body: `${nameOf(after)}: ${user.name} aprovou. Pode colocar à venda.`,
+      title: onSite ? 'Aprovado e no site' : 'Anúncio aprovado', body,
       url: itemUrl(after), tag: `fila-${after.id}`
     });
   }
@@ -403,6 +431,7 @@ export async function transitionQueue(user, id, { to, note }, { silent = false }
   }
   let saved = await store.update(C.queue, id, patch);
   if (to === 'approved') saved = await settleStage(store, saved, user, { silent });
+  if (to === 'approved' && saved.stage === 'approved') saved = await publishWhenApproved(user, store, saved, { silent: true });
   invalidateProductCache();
   await touchCatalog(item, saved);
   await audit(user, {
@@ -458,12 +487,32 @@ async function uniqueSlug(store, item, takenSlugs = null) {
 export async function publishToSite(user, id, { takenSlugs = null, silent = false } = {}) {
   const { store, item, channel } = await loadForListing(user, id, 'site');
   if (channel.integration !== 'site') throw badRequest('Este lugar de venda não é o site da loja.');
+  return placeOnSite(user, store, item, { takenSlugs, silent });
+}
+
+// Aprovou: entra no site na mesma hora, sem esperar alguém tocar em "Colocar à venda no site".
+// Quem aprova já tem autoridade para isso. Se faltar algum dado do site, fica "Aprovado" como antes.
+async function publishWhenApproved(user, store, item, { silent = false } = {}) {
+  const channel = (item.channels || []).find(c => c.integration === 'site');
+  if (!channel || item.listings?.[channel.id]?.status === 'done') return item;
+  if ([...contentProblems(item), ...siteProblems(item)].length) return item;
+  try {
+    await placeOnSite(user, store, item, { silent, channelId: channel.id });
+    return (await store.get(C.queue, item.id)) || item;
+  } catch (error) {
+    console.error('[fila] aprovado, mas não entrou no site:', item.productSnapshot?.name, error);
+    return item;
+  }
+}
+
+async function placeOnSite(user, store, item, { takenSlugs = null, silent = false, channelId = 'site' } = {}) {
+  const id = item.id;
   const missing = [...contentProblems(item), ...siteProblems(item)];
   if (missing.length) throw badRequest('Para colocar à venda no site, preencha em “Texto e fotos do anúncio”: ' + missing.join(', ') + '.');
   const slug = await uniqueSlug(store, item, takenSlugs);
   takenSlugs?.add(slug);
   const listing = { status: 'done', manual: false, publishedAt: now(), by: user.name, externalId: slug, url: siteProductUrl(slug) };
-  let saved = await store.update(C.queue, id, { slug, listings: { ...item.listings, site: listing }, updatedAt: now(), updatedBy: user.id });
+  let saved = await store.update(C.queue, id, { slug, listings: { ...item.listings, [channelId]: listing }, updatedAt: now(), updatedBy: user.id });
   saved = await settleStage(store, saved, user, { silent });
   invalidateProductCache();
   await touchCatalog(saved);
@@ -541,7 +590,8 @@ export async function bulkSelect(user, input) {
       results.push({ productId, ok: false, error: error.message });
     }
   }
-  await notifyToPrepare(user, sent); // um aviso só para o lote
+  // Um aviso só para o lote. Com o agente de IA ligado, o aviso vem quando ele terminar.
+  if (!(await queueForAgent(sent, { by: user.name }))) await notifyToPrepare(user, sent);
   return { results };
 }
 

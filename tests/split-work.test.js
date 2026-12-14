@@ -70,7 +70,8 @@ test('marcada: o dono manda preparar vários; só Vendas na internet cadastra; o
   await transitionQueue(site, p2.id, { to: 'review' });
   await assert.rejects(() => transitionQueue(site, p2.id, { to: 'approved' }));
   const approved = await transitionQueue(owner, p2.id, { to: 'approved' });
-  assert.equal(approved.stage, 'approved');
+  assert.equal(approved.stage, 'published'); // aprovou: entra no site sozinho (só tinha o site)
+  assert.equal(approved.listings.site.status, 'done');
   assert.equal(approved.can.publish, false);
   assert.equal((await getQueueItem(site, p2.id)).can.publish, true);
 

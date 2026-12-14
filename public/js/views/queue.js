@@ -29,12 +29,22 @@ const HOW = [
   ['Vender', 'Depois de aprovado, “Colocar à venda no site” (e anunciar na Shopee e no Mercado Livre).']
 ];
 
+// Situação do agente de IA no cartão do anúncio.
+function agentTag(item) {
+  if (!['selected', 'preparing'].includes(item.stage)) return '';
+  const s = item.agent?.status;
+  if (s === 'pending' || s === 'running') return tag('IA preparando', 'info');
+  if (s === 'done') return tag('IA preparou: conferir', 'ok');
+  if (s === 'failed') return tag('IA não conseguiu', 'danger');
+  return '';
+}
+
 function card(item) {
   const urgent = ['Alta', 'Urgente'].includes(item.priority);
   const failed = listingsOf(item).some(l => l.listing.status === 'failed');
   const first = item.channels?.[0];
   return `<li><button class="q-card${failed ? ' has-error' : ''}" data-action="open" data-id="${esc(item.id)}">
-    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}</span>
+    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${agentTag(item)}</span>
     <strong class="q-title">${esc(item.productSnapshot.name)}</strong>
     ${first ? `<span class="q-price"><span class="mono">${money(first.price)}</span>${first.promoPrice ? `<span class="q-promo mono">na promoção ${money(first.promoPrice)}</span>` : ''}</span>` : ''}
     <span class="q-channels" aria-label="Onde vai vender">${listingsOf(item).map(({ channel, listing }) => `<span class="q-chan${listing.status === 'done' ? ' is-done' : ''}">${listing.status === 'done' ? icon('check') : ''}${esc(channel.name)}</span>`).join('')}</span>
@@ -158,7 +168,7 @@ const view = {
       const { to, requires, label } = el.dataset;
       const note = await confirmDialog({
         title: label,
-        text: `${esc(item.productSnapshot.name)} vai para <strong>${esc(QUEUE_STAGES[to].label)}</strong>.`,
+        text: `${esc(item.productSnapshot.name)} vai para <strong>${esc(QUEUE_STAGES[to].label)}</strong>.${to === 'approved' && (item.channels || []).some(c => c.integration === 'site' && item.listings?.[c.id]?.status !== 'done') ? ' E já entra à venda no site.' : ''}`,
         confirmLabel: label,
         tone: to === 'blocked' || to === 'archived' ? 'danger' : 'primary',
         noteLabel: requires === 'note' ? 'Explique o motivo (a equipe vai ler)' : 'Recado (se quiser)',
@@ -167,6 +177,13 @@ const view = {
       if (note === null) return;
       await post(`/queue/${item.id}/transition`, { to, note });
       toast(`${item.productSnapshot.name}: ${QUEUE_STAGES[to].label}.`);
+      await afterChange(ctx, item.id);
+    },
+
+    async 'agent-run'(ctx) {
+      const item = ctx.state.current;
+      await post(`/queue/${item.id}/agent`);
+      toast('O agente de IA começou a preparar. Você recebe um aviso quando ficar pronto.');
       await afterChange(ctx, item.id);
     },
 
@@ -422,8 +439,11 @@ function renderFooter(item) {
 function nextStep(item, workflow) {
   const can = to => item.transitions.some(t => t.to === to);
   const pendingSite = (item.channels || []).some(c => c.id === 'site' && item.listings?.site?.status !== 'done');
+  const agent = ['selected', 'preparing'].includes(item.stage) ? item.agent?.status : null;
   let text = '';
-  if (item.stage === 'selected' && can('preparing')) text = 'Toque em <strong>Começar a preparar</strong>, no rodapé.';
+  if (agent === 'pending' || agent === 'running') text = 'O agente de IA está preparando as fotos e o texto. Leva uns 2 minutos. Pode fechar: quem confere recebe um aviso quando ficar pronto.';
+  else if (agent === 'done' && item.stage === 'preparing' && item.can.editContent) text = 'O agente de IA preparou as fotos e o texto. Confira tudo aqui embaixo e corrija o que precisar (se mudar algo, toque em <strong>Salvar texto e fotos</strong>). Depois toque em <strong>Mandar para aprovação</strong>, no rodapé.';
+  else if (item.stage === 'selected' && can('preparing')) text = 'Toque em <strong>Começar a preparar</strong>, no rodapé.';
   else if (item.stage === 'preparing' && item.can.editContent) text = 'Preencha <strong>Texto e fotos do anúncio</strong> aqui embaixo, toque em <strong>Salvar texto e fotos</strong> e depois em <strong>Mandar para aprovação</strong>, no rodapé.';
   else if (item.stage === 'review' && can('approved')) text = 'Confira o texto e as fotos aqui embaixo. Se estiver tudo certo, toque em <strong>Aprovar</strong>, no rodapé.';
   else if (item.stage === 'approved' && item.can.publish && pendingSite) text = 'Aprovado! Desça até <strong>Onde está à venda</strong> e toque em <strong>Colocar à venda no site</strong>.';
@@ -569,5 +589,29 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
       </ul>` : '<p class="muted">Nada mudou ainda.</p>'}
     </section>`;
 
-  return `${steps}${item.stage === 'blocked' ? notice('Produto pausado. O motivo está no histórico, mais abaixo.', 'danger') : nextStep(item, ctx.workflow)}${facts}${pricing}${content}${publication}${historyHtml}`;
+  return `${steps}${item.stage === 'blocked' ? notice('Produto pausado. O motivo está no histórico, mais abaixo.', 'danger') : nextStep(item, ctx.workflow)}${facts}${pricing}${agentBox(item)}${content}${publication}${historyHtml}`;
+}
+
+// O que o agente de IA fez neste anúncio: recados, de onde tirou, quanto custou e o botão de pedir/refazer.
+function agentBox(item) {
+  const a = item.agent;
+  const can = item.can?.runAgent;
+  if (!a && !can) return '';
+  const working = a && ['pending', 'running'].includes(a.status);
+  let body = '';
+  if (!a) body = '<p class="muted">O agente de IA pode pesquisar as fotos e o texto deste produto na internet. Você confere antes de mandar para aprovação.</p>';
+  else if (working) body = notice('Preparando as fotos e o texto… leva uns 2 minutos.', 'info');
+  else if (a.status === 'failed') body = notice(`<strong>Não deu certo:</strong> ${esc(a.error || 'erro desconhecido')}`, 'danger');
+  else if (a.status === 'done') {
+    const sources = (a.sources || []).map(url => { try { return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(new URL(url).hostname.replace(/^www\./, ''))} ${icon('external')}</a></li>`; } catch { return ''; } }).join('');
+    body = `${a.notes ? notice(`<strong>Confira:</strong> ${esc(a.notes)}`, 'warn') : notice('Fotos e texto preenchidos. Confira antes de mandar para aprovação.', 'ok')}
+      <dl class="facts">
+        <div><dt>Preparado</dt><dd>${dateTime(a.finishedAt)}</dd></div>
+        <div><dt>Fotos</dt><dd>${num(a.photosKept || 0)} de ${num(a.photosFound || 0)} achadas</dd></div>
+        ${a.costUsd != null ? `<div><dt>Custo</dt><dd class="mono">US$ ${esc(Number(a.costUsd).toFixed(3))}</dd></div>` : ''}
+      </dl>
+      ${sources ? `<p class="hint">Tirado de:</p><ul class="agent-sources">${sources}</ul>` : ''}`;
+  }
+  const action = can ? button(!a ? 'Preparar com IA' : a.status === 'failed' ? 'Tentar de novo' : 'Pesquisar de novo', { action: 'agent-run', icon: 'sync', variant: !a || a.status === 'failed' ? 'primary small' : 'ghost small' }) : '';
+  return `<section class="section agent-box"><h3>Agente de IA</h3>${body}${action ? `<div class="inline-actions">${action}</div>` : ''}${a?.status === 'done' && can ? '<p class="hint">Pesquisar de novo só completa o que estiver em branco: o que você já preencheu ou mudou continua.</p>' : ''}</section>`;
 }

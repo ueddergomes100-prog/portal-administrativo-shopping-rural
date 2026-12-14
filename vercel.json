@@ -2,6 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "outputDirectory": "public",
+  "functions": {
+    "api/index.js": { "maxDuration": 300 }
+  },
   "crons": [
     { "path": "/api/cron/metrics", "schedule": "0 9 * * *" }
   ],

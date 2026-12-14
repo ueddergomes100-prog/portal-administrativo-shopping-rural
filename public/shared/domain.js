@@ -293,7 +293,8 @@ export const INTEGRATIONS = {
   ga4: { name: 'Google Analytics', role: 'Quantas pessoas visitam o site e de onde vêm', env: ['GA4_PROPERTY_ID', 'GOOGLE_SERVICE_ACCOUNT_JSON'] },
   googleads: { name: 'Anúncios no Google', role: 'Quanto foi gasto em anúncios no Google e o que trouxe', env: ['GOOGLE_ADS_CUSTOMER_ID', 'GOOGLE_ADS_DEVELOPER_TOKEN', 'GOOGLE_ADS_CLIENT_ID', 'GOOGLE_ADS_CLIENT_SECRET', 'GOOGLE_ADS_REFRESH_TOKEN'] },
   metaads: { name: 'Anúncios no Instagram e Facebook', role: 'Quanto foi gasto em anúncios e quantas pessoas chegaram', env: ['META_AD_ACCOUNT_ID', 'META_ACCESS_TOKEN'] },
-  leads: { name: 'Contatos de clientes', role: 'Pessoas que deixam contato no site ou no WhatsApp chegam aqui sozinhas', env: ['LEADS_WEBHOOK_TOKEN'] }
+  leads: { name: 'Contatos de clientes', role: 'Pessoas que deixam contato no site ou no WhatsApp chegam aqui sozinhas', env: ['LEADS_WEBHOOK_TOKEN'] },
+  agent: { name: 'Agente de IA dos anúncios', role: 'Pesquisa fotos e texto dos produtos escolhidos e prepara o anúncio', env: ['ANTHROPIC_API_KEY'] }
 };
 
 // ---------------------------------------------------------------------------

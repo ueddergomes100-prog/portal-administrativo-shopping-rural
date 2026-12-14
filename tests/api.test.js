@@ -139,22 +139,17 @@ test('fluxo completo da fila no modo local', async () => {
   assert.equal((await call('POST', `/queue/${id}/transition`, { to: 'approved' }, site)).status, 403);
   assert.equal((await call('POST', `/queue/${id}/transition`, { to: 'approved' }, owner)).status, 200);
 
-  // Antes de publicar, o catálogo do site está vazio (rota pública, sem login).
-  assert.equal((await call('GET', '/catalog')).body.products.length, 0);
+  // Aprovou: já entra no catálogo do site (rota pública, sem login), sem ninguém tocar em "Colocar à venda".
+  assert.equal((await call('GET', '/catalog')).body.products.length, 1);
 
-  // Shopee: anúncio feito à mão, registrado com link. Site ainda pendente -> continua "aprovado".
+  // Shopee: anúncio feito à mão, registrado com link. O site já entrou na aprovação -> "Publicado".
   assert.equal((await call('POST', `/queue/${id}/listings/shopee`, { url: 'http://inseguro' }, site)).status, 400);
   assert.equal((await call('POST', `/queue/${id}/listings/shopee`, { url: 'https://shopee.com.br/p/1' }, site)).status, 200);
   assert.equal((await call('POST', `/queue/${id}/listings/site`, { url: 'https://loja.com/p' }, site)).status, 400);
   let after = await call('GET', `/queue/${id}`, null, owner);
   assert.equal(after.body.item.listings.shopee.manual, true);
-  assert.equal(after.body.item.stage, 'approved');
-
-  // Publicar no site próprio: entra no catálogo e, com todos os canais feitos, o item fica "Publicado".
-  const published = await call('POST', `/queue/${id}/site`, null, site);
-  assert.equal(published.status, 200);
-  assert.equal(published.body.item.stage, 'published');
-  assert.equal(published.body.item.listings.site.url, 'https://loja.teste/produto/produto-a');
+  assert.equal(after.body.item.stage, 'published');
+  assert.equal(after.body.item.listings.site.url, 'https://loja.teste/produto/produto-a');
 
   // Catálogo no formato `Product` do site (src/data/products.ts do projeto do site).
   const catalog = await call('GET', '/catalog');

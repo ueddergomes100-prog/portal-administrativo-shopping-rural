@@ -84,6 +84,25 @@ o mapeamento na função correspondente e acrescente o caso ao teste.
 - `source` aceita os valores de `LEAD_SOURCES` (domain.js); `campaign` aceita nome ou ID da campanha.
 - **Não** coloque o token em página pública (JavaScript do site). Use o servidor do site como intermediário.
 
+## Agente de IA dos anúncios (Anthropic / Claude)
+- Liga com `ANTHROPIC_API_KEY` na Vercel (console.anthropic.com → API Keys; crédito em Billing; limite de
+  gasto por mês em Limits). `AGENT_MODEL` troca o modelo (padrão `claude-haiku-5-5`, o econômico).
+- Quando o dono manda preparar (um ou vários), cada anúncio entra na fila do agente (`agent.status`
+  `pending` → `running` → `done`/`failed`) e roda em segundo plano depois da resposta (`waitUntil`):
+  1. pesquisa na internet (ferramentas `web_search_20250305` e `web_fetch_20250910`, até 4 buscas e 3
+     páginas) e um relatório com as páginas do produto exato;
+  2. o portal abre essas páginas e tira as fotos (JSON-LD `Product.image`, `og:image`, galerias), baixa as
+     de pelo menos 300 px (até 3 MB, só https e endereço público);
+  3. o Claude olha as fotos e devolve o anúncio em JSON fixo (`output_config.format`);
+  4. grava só o que estava em branco (nada que a equipe preencheu é trocado), deixa em **Preparando**
+     e avisa Vendas na internet. Nunca manda para aprovação sozinho.
+- Custo de cada anúncio em `agent.costUsd` (tabela de preços em `listing-agent.js`, lida em 01/12/2026) e
+  total do mês no cartão da tela **Conexões**. Erro de chave ou de crédito aparece lá também.
+- O que não couber nos 300 s de uma chamada continua quando alguém abre **Anúncios**, na próxima escolha
+  ou no Cron diário. Na ficha: "Preparar com IA", "Tentar de novo" e "Pesquisar de novo".
+- Aprovar um anúncio já o coloca à venda no site (se os dados do site estiverem completos); Shopee e
+  Mercado Livre continuam à mão.
+
 ## Atualização automática dos indicadores
 - No servidor da loja: a cada `METRICS_SYNC_HOURS` (padrão 6). `0` desliga.
 - Na Vercel: o Cron Job de `vercel.json` chama `GET /api/cron/metrics` todo dia às 9h UTC (6h em Brasília)

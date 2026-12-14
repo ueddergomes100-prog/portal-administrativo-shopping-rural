@@ -1322,3 +1322,8 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
 /* Clientes interessados: botão dos suspeitos de robô */
 .stat-btn.stat-spam { align-items: center; color: var(--muted); border-style: dashed; }
 .stat-btn.stat-spam svg { width: 18px; height: 18px; }
+
+/* Agente de IA na ficha do anúncio */
+.agent-box .notice { margin-bottom: 10px; }
+.agent-sources { list-style: none; margin: 4px 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.agent-sources a { display: inline-flex; align-items: center; gap: 4px; word-break: break-all; }

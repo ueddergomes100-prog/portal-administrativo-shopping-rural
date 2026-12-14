@@ -53,7 +53,8 @@ Fonte: `server/router.js`. Regras: `server/services/*`. Papéis: `owner`, `manag
 | PATCH | `/queue/:id/pricing` | aprovador | mesmos campos (canais, preços, prioridade, campanha) |
 | PATCH | `/queue/:id/content` | quem prepara¹ | `{title, description, seoTitle, seoDescription, category, imageRefs[], siteNotes}` — muda "Selecionado" para "Em preparação" |
 | POST | `/queue/:id/transition` | conforme `QUEUE_TRANSITIONS` | `{to, note?}` — "review" exige título, descrição ≥ 30 e foto; ajustes/bloqueio exigem `note` |
-| POST | `/queue/:id/site` | quem prepara¹ | publica no catálogo do site próprio (gera `slug` e link) |
+| POST | `/queue/:id/agent` | quem prepara¹ ou aprovador | pede para o agente de IA preparar fotos e texto (etapas Escolhido/Preparando; precisa de `ANTHROPIC_API_KEY`). Roda em segundo plano; acompanhe por `item.agent` (`status`, `notes`, `sources`, `costUsd`, `error`) |
+| POST | `/queue/:id/site` | quem prepara¹ | publica no catálogo do site próprio (gera `slug` e link). Aprovar (`transition` → `approved`) já faz isso sozinho quando os dados do site estão completos |
 | POST | `/queue/:id/listings/:channel` | quem prepara¹ | registra anúncio feito à mão em marketplace: `{url (https), externalId?, note?}` |
 | DELETE | `/queue/:id/listings/:channel` | quem prepara¹ | tira do site / desfaz registro do marketplace |
 

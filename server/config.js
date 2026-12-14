@@ -51,6 +51,12 @@ export const config = {
   connectorToken: env('CONNECTOR_TOKEN'),
   // Opcional: a Vercel manda "Authorization: Bearer <CRON_SECRET>" nas chamadas do Cron Job.
   cronSecret: env('CRON_SECRET'),
+  // Agente de IA que prepara os anúncios (server/services/listing-agent.js). Sem a chave, fica desligado
+  // e a pessoa de Vendas na internet prepara tudo à mão, como antes.
+  agent: {
+    apiKey: env('ANTHROPIC_API_KEY'),
+    model: env('AGENT_MODEL', 'claude-haiku-5-5')
+  },
   bootstrapOwnerEmail: env('BOOTSTRAP_OWNER_EMAIL').toLowerCase(),
 
   firebase: {

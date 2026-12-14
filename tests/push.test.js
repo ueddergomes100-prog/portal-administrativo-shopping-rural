@@ -79,7 +79,8 @@ test('pronto para aprovar: dono e gerente que aprova; aprovado e correção: Ven
   await transitionQueue(owner, a.id, { to: 'approved' });
   const [approved] = take();
   assert.deepEqual(approved.tokens, ['token-vendas']);
-  assert.equal(approved.title, 'Anúncio aprovado');
+  assert.equal(approved.title, 'Aprovado e no site'); // aprovou: entrou no site na hora
+  assert.match(approved.body, /já está no site/);
 
   await transitionQueue(approver, b.id, { to: 'preparing', note: 'Trocar a foto principal' });
   const [fix] = take();

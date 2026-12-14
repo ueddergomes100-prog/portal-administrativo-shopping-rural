@@ -16,7 +16,9 @@
     "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.9.0",
     "@vercel/blob": "^2.8.2",
+    "@vercel/functions": "3.11.3",
     "firebase-admin": "^12.7.0"
   }
 }
