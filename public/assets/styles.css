@@ -365,7 +365,10 @@ dialog::backdrop { background: rgb(11 34 25 / .45); backdrop-filter: blur(2px); 
 .layer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 16px; border-bottom: 1px solid var(--linha); background: var(--papel); }
 .layer-head h2 { font: 800 24px/1.15 var(--f-display); font-stretch: 112%; letter-spacing: -.015em; color: var(--pasto-900); }
 .layer-head .eyebrow { margin-bottom: 8px; }
-.layer-body { flex: 1; overflow-y: auto; padding: 20px 22px 28px; overscroll-behavior: contain; }
+.layer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 22px 28px; overscroll-behavior: contain; }
+/* Só o meio rola: título em cima e botões do rodapé sempre à vista, mesmo com lista comprida. */
+.modal[open] { overflow: hidden; }
+.layer-head, .layer-foot { flex: none; }
 .layer-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--linha); background: #f8f9f6; }
 .layer-foot > .btn.danger-text:first-child, .layer-foot > .btn.ghost:first-child { margin-right: auto; }
 
