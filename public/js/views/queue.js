@@ -169,6 +169,13 @@ const view = {
 
   changes: {
     ...pricingChanges,
+    // Lista de variações: destaca o que mudou e conta, para lembrar de salvar.
+    'var-pick'(ctx, el) {
+      el.closest('.var-row')?.classList.toggle('is-changed', el.value !== el.dataset.current);
+      const n = [...document.querySelectorAll('select[data-var]')].filter(s => s.value !== s.dataset.current).length;
+      const out = document.getElementById('varCount');
+      if (out) out.textContent = n ? `${n} troca${n > 1 ? 's' : ''} para salvar` : 'Nenhuma troca ainda';
+    },
     pick(ctx, el) {
       if (el.checked) ctx.state.picked.add(el.value); else ctx.state.picked.delete(el.value);
       el.closest('.q-pick')?.classList.toggle('is-picked', el.checked);
@@ -229,10 +236,11 @@ const view = {
       openModal({
         title: 'Conferir variações',
         size: 'wide',
-        body: `<p class="hint">Escolha como cada produto é vendido. Ao trocar, o preço de cada lugar vira o da loja para a variação escolhida, e o dono recebe um aviso.${without ? ` ${without} dos marcados não têm variação e não aparecem aqui.` : ''}</p>
+        body: `<div class="var-top"><strong id="varCount">Nenhuma troca ainda</strong>${button('Salvar trocas', { action: 'bulk-sell-save', icon: 'check', variant: 'primary small' })}</div>
+          <p class="hint">Escolha como cada produto é vendido. Ao trocar, o preço de cada lugar vira o da loja para a variação escolhida, e o dono recebe um aviso.${without ? ` ${without} dos marcados não têm variação e não aparecem aqui.` : ''}</p>
           <ul class="var-list">${rows.map(r => `<li class="var-row">
             <div class="var-name"><strong>${esc(r.name)}</strong>${statusTag(QUEUE_STAGES, r.stage)}${r.blocked ? `<small class="danger-text">${esc(r.blocked)}: não dá para trocar</small>` : ''}</div>
-            <div class="select-inline"><select data-var="${esc(r.id)}" data-current="${esc(r.current)}" aria-label="Variação de ${esc(r.name)}"${r.blocked ? ' disabled' : ''}>
+            <div class="select-inline"><select data-var="${esc(r.id)}" data-current="${esc(r.current)}" data-change="var-pick" aria-label="Variação de ${esc(r.name)}"${r.blocked ? ' disabled' : ''}>
               ${r.options.map(o => `<option value="${esc(o.value)}"${o.value === r.current ? ' selected' : ''}>${esc(o.label)} · ${money(o.price)}</option>`).join('')}
             </select></div>
           </li>`).join('')}</ul>

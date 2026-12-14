@@ -1353,3 +1353,7 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
 .var-prepare input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
 @media (max-width: 640px) { .var-row { grid-template-columns: 1fr; } .pick-bar { bottom: 8px; } }
 .board-head [data-action="pick-stage"] { justify-self: start; width: auto; min-height: 40px; }
+/* Conferir variações: "Salvar trocas" fixo no alto (o rodapé pode ficar fora da tela em janelas baixas) */
+.var-top { position: sticky; top: -20px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: -20px -22px 12px; padding: 12px 22px; background: var(--papel); border-bottom: 1px solid var(--linha); }
+.var-row.is-changed { border-color: var(--pasto-600); background: #eaf4ec; box-shadow: 0 0 0 2px var(--pasto-600) inset; }
+@media (max-width: 640px) { .var-top { margin: -20px -16px 12px; padding: 10px 16px; } }

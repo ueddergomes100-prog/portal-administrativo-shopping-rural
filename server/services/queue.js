@@ -365,7 +365,7 @@ export async function changeSellAs(user, id, input = {}, { silent = false } = {}
 // ---------------------------------------------------------------------------
 // Vários de uma vez (tela Anúncios, "Marcar vários")
 // ---------------------------------------------------------------------------
-const BULK_IDS_MAX = 60;
+const BULK_IDS_MAX = 150;
 function readIds(value) {
   const ids = [...new Set((Array.isArray(value) ? value : []).map(id => String(id ?? '').trim()).filter(Boolean))];
   if (!ids.length) throw badRequest('Marque pelo menos um anúncio.');
