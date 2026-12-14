@@ -186,7 +186,7 @@ const view = {
       const option = select.selectedOptions[0];
       const ok = await confirmDialog({
         title: 'Trocar a variação?',
-        text: `${esc(item.productSnapshot.name)} vai ser vendido como <strong>${esc(option.textContent)}</strong>. O preço de cada lugar vira o preço da loja dessa variação, e o dono é avisado para conferir ao aprovar.`,
+        text: `${esc(item.productSnapshot.name)} vai ser vendido como <strong>${esc(option.textContent)}</strong>. O preço de cada lugar vira o preço da loja dessa variação, e o dono é avisado.${['approved', 'published'].includes(item.stage) ? ' <strong>Ele já está à venda:</strong> o preço no site muda na hora; na Shopee e no Mercado Livre fica marcado para atualizar o anúncio.' : ''}`,
         confirmLabel: 'Trocar variação'
       });
       if (ok === null) return;
@@ -494,7 +494,7 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
   const sellAsBox = !item.can.editPricing && item.can.changeSellAs && product?.packages?.length ? `
     <section class="section sell-as-fix">
       <h3>Vende como</h3>
-      <p class="hint">Se o dono escolheu a variação errada (ex.: KG em vez do saco), troque aqui antes de mandar para aprovação. O preço vira o da loja para a variação escolhida.</p>
+      <p class="hint">Se o dono escolheu a variação errada (ex.: KG em vez do saco), troque aqui. O preço vira o da loja para a variação escolhida.</p>
       <div class="inline-actions select-inline">
         <select id="sellAsPick" aria-label="Variação para vender">
           <option value=""${!item.sellAs ? ' selected' : ''}>Unidade (${esc(product.unit || 'un')}) · ${money(product.basePrice)}</option>

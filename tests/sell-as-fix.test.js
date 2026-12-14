@@ -1,5 +1,5 @@
-// O dono escolheu a variação errada (KG em vez do saco de 20 kg): quem prepara troca antes de mandar
-// para aprovação; o preço de cada lugar vira o preço da loja da variação nova e o dono é avisado.
+// O dono escolheu a variação errada (KG em vez do saco de 20 kg): quem prepara troca em qualquer etapa
+// (menos guardado ou em promoção); o preço de cada lugar vira o preço da loja da variação nova.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ const product = {
   packages: [{ id: 'SC20', unit: 'SC', description: 'SACO 20 KG', factor: 20, price: 169.9, stock: 443, cost: 120 }]
 };
 
-test('quem prepara troca KG pelo saco antes da aprovação; o preço vira o do saco', async () => {
+test('quem prepara troca KG pelo saco; o preço vira o do saco; vale até depois de à venda', async () => {
   await getStore().bulkSet(C.products, [product]);
   for (const u of [owner, site, marketing]) await getStore().set(C.users, u.id, u);
 
@@ -49,8 +49,22 @@ test('quem prepara troca KG pelo saco antes da aprovação; o preço vira o do s
     measureValue: 20, measureUnit: 'kg', short: 'Sem corantes, 20 kg.'
   });
   await transitionQueue(site, item.id, { to: 'review' });
+
+  // Já aprovado e no site: ainda dá para trocar; o preço do site muda na hora.
+  const approved = await transitionQueue(owner, item.id, { to: 'approved' });
+  assert.equal(approved.listings.site.status, 'done');
+  assert.equal((await getQueueItem(site, item.id)).can.changeSellAs, true);
+  const back = await changeSellAs(site, item.id, { packageId: '' });
+  assert.equal(back.sellAs, null);
+  assert.equal(back.channels.find(c => c.id === 'site').price, 9);
+
+  // Em promoção não troca (o preço da promoção era da variação antiga).
+  await getStore().update(C.queue, item.id, { promotion: { id: 'p1', name: 'Black Friday', start: '2026-01-01', end: '2099-12-31' } });
+  await assert.rejects(() => changeSellAs(site, item.id, { packageId: 'SC20' }), /promoção "Black Friday"/);
+  // Guardado também não.
+  await getStore().update(C.queue, item.id, { promotion: null, stage: 'archived' });
   assert.equal((await getQueueItem(site, item.id)).can.changeSellAs, false);
-  await assert.rejects(() => changeSellAs(site, item.id, { packageId: '' }), /antes de mandar para aprovação/);
+  await assert.rejects(() => changeSellAs(site, item.id, { packageId: 'SC20' }), /guardado/);
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -15,7 +15,7 @@ import { siteCategoryIds } from './categories.js';
 import { agentEnabled, queueForAgent, hasWaitingAgent, runInBackground } from './listing-agent.js';
 import {
   QUEUE_STAGES, QUEUE_TRANSITIONS, PRIORITIES, availableTransitions, findTransition, roleMatches, canApprove, channelFees, marginOf, slugify,
-  SITE_PETS, SITE_UNITS, SITE_TAGS, isPreparer
+  SITE_PETS, SITE_UNITS, SITE_TAGS, isPreparer, todayInSaoPaulo
 } from '../../public/shared/domain.js';
 
 const now = () => new Date().toISOString();
@@ -63,8 +63,8 @@ function decorate(item, user, workflow) {
     transitions: availableTransitions(QUEUE_TRANSITIONS, item.stage, user, { workflow }).map(t => ({ to: t.to, label: t.label, requires: t.requires || null })),
     can: {
       editPricing: isPricer(user) && !['archived', 'blocked'].includes(item.stage),
-      // Trocar a variação (KG → saco, unidade → caixa) antes da aprovação: quem prepara também pode.
-      changeSellAs: (preparer || isPricer(user)) && ['selected', 'preparing'].includes(item.stage),
+      // Trocar a variação (KG → saco, unidade → caixa) em qualquer etapa: quem prepara também pode.
+      changeSellAs: (preparer || isPricer(user)) && item.stage !== 'archived',
       editContent: preparer && ['selected', 'preparing'].includes(item.stage),
       publish: preparer && ['approved', 'published'].includes(item.stage),
       runAgent: agentEnabled() && (preparer || canApprove(user)) && ['selected', 'preparing'].includes(item.stage) && !['pending', 'running'].includes(item.agent?.status),
@@ -323,16 +323,20 @@ export async function repriceItem(user, item, input, extra = {}) {
   return decorated(saved, user);
 }
 
-// "Vende como" errado (ex.: o dono escolheu KG e era o saco de 20 kg): quem prepara troca a variação
-// antes de mandar para aprovação. O preço de cada lugar vira o preço da loja da nova variação (o do
-// KG não serve para o saco); o dono é avisado e confere o preço ao aprovar.
+// "Vende como" errado (ex.: o dono escolheu KG e era o saco de 20 kg): quem prepara troca a variação,
+// em qualquer etapa. O preço de cada lugar vira o preço da loja da nova variação (o do KG não serve
+// para o saco). Já à venda: o site muda na hora e os marketplaces ficam "atualizar anúncio".
+// Em promoção não troca (o preço da promoção era da variação antiga). O dono é sempre avisado.
 export async function changeSellAs(user, id, input = {}) {
   const store = getStore();
   const item = await store.get(C.queue, id);
   if (!item) throw notFound('Item da fila não encontrado.');
   const workflow = await getWorkflow();
   if (!isPricer(user) && !isPreparer(user, workflow)) throw forbidden('Quem troca a variação é quem prepara o anúncio, o dono ou o gerente.');
-  if (!['selected', 'preparing'].includes(item.stage)) throw badRequest('A variação só pode ser trocada antes de mandar para aprovação. Se já foi, peça correção ao dono.');
+  if (item.stage === 'archived') throw badRequest('Este anúncio está guardado. Traga de volta antes de trocar a variação.');
+  const today = todayInSaoPaulo();
+  if (item.promotion && (item.promotion.end || '') >= today) throw badRequest(`Este produto está na promoção "${item.promotion.name}" até ${item.promotion.end.split('-').reverse().join('/')}. Tire da promoção antes de trocar a variação.`);
+  if ((item.channels || []).some(c => c.promoPrice != null) && (item.promoEnd || '9999-12-31') >= today) throw badRequest('Este anúncio tem preço de promoção. Tire a promoção (em "Mudar onde vender, preços e prioridade") antes de trocar a variação.');
   const product = await getProduct(item.productId);
   const packageId = String(input.packageId ?? '');
   const pack = packageOf(product, packageId);
@@ -347,7 +351,10 @@ export async function changeSellAs(user, id, input = {}) {
   await audit(user, { action: 'queue.sell_as', entity: 'queue', entityId: id, summary: `Trocou ${item.productSnapshot.name} para vender como ${label} (${money(base)})` });
   await notify({
     to: { approvers: true }, exclude: user.id,
-    title: 'Variação trocada', body: `${nameOf(item)}: ${user.name} trocou para ${label}, ${money(base)} na loja. Confira o preço de cada lugar ao aprovar.`,
+    title: 'Variação trocada',
+    body: ['approved', 'published'].includes(item.stage)
+      ? `${nameOf(item)}: ${user.name} trocou para ${label}. Já está à venda: o site passou a ${money(base)}; confira os preços de cada lugar.`
+      : `${nameOf(item)}: ${user.name} trocou para ${label}, ${money(base)} na loja. Confira o preço de cada lugar ao aprovar.`,
     url: itemUrl(item), tag: `fila-${item.id}`
   });
   return saved;
