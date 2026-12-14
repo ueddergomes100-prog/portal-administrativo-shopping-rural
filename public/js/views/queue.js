@@ -188,6 +188,11 @@ const view = {
       const out = document.getElementById('varCount');
       if (out) out.textContent = n ? `${n} troca${n > 1 ? 's' : ''} para salvar` : 'Nenhuma troca ainda';
     },
+    async 'rev-upload'(ctx, el) {
+      const files = [...el.files];
+      el.value = '';
+      await addPhotos(files, rowPhotos(el.closest('.rev-row')));
+    },
     'rev-pick'(ctx, el) {
       el.closest('.rev-row')?.classList.toggle('is-off', !el.checked);
       reviewCount();
@@ -293,6 +298,7 @@ const view = {
         size: 'wide',
         body: `<div class="var-top"><strong id="revCount"></strong>${button('Salvar', { action: 'bulk-review-save', icon: 'check', variant: 'primary small', data: { mode } })}</div>
           <p class="hint">${intro}</p>
+          ${mode === 'send' ? '<label class="check photo-studio"><input type="checkbox" id="revStudio" checked><span>Fotos novas: tirar o fundo e deixar no padrão do site. Para colar: clique no anúncio e aperte Ctrl+V, ou use “Colar imagem”.</span></label>' : ''}
           <ul class="rev-list" data-mode="${esc(mode)}">${rows.map(r => reviewRow(r, mode)).join('')}</ul>`,
         footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button>${button('Salvar', { action: 'bulk-review-save', icon: 'check', variant: 'primary', data: { mode } })}`
       });
@@ -303,12 +309,34 @@ const view = {
       el.closest('.rev-photo').remove();
       const list = row.querySelector('.rev-photos');
       if (!list.querySelector('.rev-photo')) {
-        list.innerHTML = '<li class="rev-nophoto">Sem foto: abra a ficha para colocar ou peça para a IA de novo</li>';
+        list.innerHTML = '<li class="rev-nophoto">Sem foto: cole ou envie uma aqui embaixo</li>';
+        if (!row.querySelector('.rev-missing')) row.dataset.onlyPhoto = '1';
         const box = row.querySelector('input[data-change="rev-pick"]');
         box.checked = false;
         row.classList.add('is-off');
         reviewCount();
       }
+    },
+    'rev-photo-first'(ctx, el) {
+      const li = el.closest('.rev-photo');
+      li.parentElement.prepend(li);
+    },
+    async 'rev-paste'(ctx, el) {
+      const row = el.closest('.rev-row');
+      let items;
+      try {
+        items = await navigator.clipboard.read();
+      } catch {
+        toast('Não deu para ler a imagem copiada. Clique no anúncio e aperte Ctrl+V.', 'warn');
+        return;
+      }
+      const files = [];
+      for (const item of items) {
+        const type = item.types.find(t => t.startsWith('image/'));
+        if (type) files.push(new File([await item.getType(type)], `colada.${type.split('/')[1] || 'png'}`, { type }));
+      }
+      if (!files.length) return toast('Nenhuma imagem copiada. Clique na imagem com o botão direito → “Copiar imagem” e tente de novo.', 'warn');
+      await addPhotos(files, rowPhotos(row));
     },
     'rev-open'(ctx, el) {
       closeTopLayer();
@@ -601,12 +629,19 @@ function addPhoto(ref) {
 // Fotos novas (enviadas ou coladas): com a opção ligada, tiram o fundo e ficam no padrão do site
 // (quadrado branco 1200 px, produto centralizado, WebP); depois sobem e entram na lista.
 let photoQueue = Promise.resolve();
-function addPhotos(files) {
+// Destino da foto: a ficha aberta (padrão) ou uma linha da conferência de vários.
+const drawerPhotos = () => ({
+  studio: () => document.querySelector('#contentForm [data-photo-studio]')?.checked ?? true,
+  status: () => document.querySelector('#contentForm [data-photo-status]'),
+  add: addPhoto,
+  saveHint: '“Salvar texto e fotos”'
+});
+function addPhotos(files, target = drawerPhotos()) {
   const images = files.filter(f => f.type.startsWith('image/'));
   if (!images.length) return photoQueue;
   photoQueue = photoQueue.then(async () => {
-    const studio = document.querySelector('#contentForm [data-photo-studio]')?.checked ?? true;
-    const status = document.querySelector('#contentForm [data-photo-status]');
+    const studio = target.studio();
+    const status = target.status();
     const say = text => { if (status) status.textContent = text; };
     let kept = 0;
     try {
@@ -624,10 +659,10 @@ function addPhotos(files) {
         say(`Enviando foto${n}…`);
         const { ref } = await uploadFile(upload, 'product', { prepared });
         if (cut) rememberOriginal(ref, file);
-        addPhoto(ref);
+        target.add(ref);
       }
       say('');
-      toast(kept ? `Foto(s) prontas, mas ${kept} ficou(aram) com o fundo original. Toque em “Salvar texto e fotos”.` : 'Foto(s) prontas. Toque em “Salvar texto e fotos” para guardar.', kept ? 'warn' : 'info');
+      toast(kept ? `Foto(s) prontas, mas ${kept} ficou(aram) com o fundo original. Toque em ${target.saveHint}.` : `Foto(s) prontas. Toque em ${target.saveHint} para guardar.`, kept ? 'warn' : 'info');
     } catch (error) {
       say('');
       toast(error.message, 'danger');
@@ -637,13 +672,48 @@ function addPhotos(files) {
 }
 
 // Ctrl+V com a ficha do anúncio aberta: a imagem copiada vira foto do produto.
+// Na conferência de vários, a foto vai para a linha em que a pessoa clicou por último.
 document.addEventListener('paste', event => {
-  if (!document.querySelector('#contentForm [data-photos]')) return;
   const files = [...(event.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
   if (!files.length) return;
+  const row = document.querySelector('.rev-list[data-mode="send"] .rev-row.is-active');
+  if (document.querySelector('.rev-list[data-mode="send"]')) {
+    event.preventDefault();
+    if (row?.querySelector('.rev-add')) addPhotos(files, rowPhotos(row));
+    else toast('Clique primeiro no anúncio que vai receber a foto e aperte Ctrl+V de novo.', 'info');
+    return;
+  }
+  if (!document.querySelector('#contentForm [data-photos]')) return;
   event.preventDefault();
   addPhotos(files);
 });
+// Marca a linha "ativa" da conferência (recebe o Ctrl+V).
+document.addEventListener('pointerdown', event => {
+  const row = event.target.closest?.('.rev-list[data-mode="send"] .rev-row');
+  if (!row) return;
+  document.querySelectorAll('.rev-row.is-active').forEach(r => r !== row && r.classList.remove('is-active'));
+  row.classList.add('is-active');
+});
+function rowPhotos(row) {
+  return {
+    studio: () => document.getElementById('revStudio')?.checked ?? true,
+    status: () => row.querySelector('[data-rev-status]'),
+    add(ref) {
+      const list = row.querySelector('.rev-photos');
+      if (list.querySelector(`[data-ref="${CSS.escape(ref)}"]`)) return;
+      list.querySelector('.rev-nophoto')?.remove();
+      list.insertAdjacentHTML('beforeend', reviewPhoto(ref, true));
+      // Faltava só a foto: agora está completo, já marca para mandar.
+      if (row.dataset.onlyPhoto === '1') {
+        row.querySelector('.rev-missing')?.remove();
+        const box = row.querySelector('input[data-change="rev-pick"]');
+        if (box && !box.disabled) { box.checked = true; row.classList.remove('is-off'); }
+      }
+      reviewCount();
+    },
+    saveHint: '“Mandar” ou “Salvar”'
+  };
+}
 
 let mediaTimer;
 async function loadMedia(search) {
@@ -680,7 +750,8 @@ function reviewPhoto(ref, editable) {
   const remote = /^https:\/\//.test(ref);
   return `<li class="rev-photo" data-ref="${esc(ref)}">
     ${remote ? `<img src="${esc(ref)}" alt="" loading="lazy" decoding="async">` : `<span class="photo-file">${icon('image')}</span>`}
-    ${editable ? `<button type="button" class="rev-photo-x" data-action="rev-photo-remove" aria-label="Tirar esta foto" title="Tirar esta foto">${icon('close')}</button>` : ''}
+    ${editable ? `<button type="button" class="rev-photo-x" data-action="rev-photo-remove" aria-label="Tirar esta foto" title="Tirar esta foto">${icon('close')}</button>
+    <button type="button" class="rev-photo-main" data-action="rev-photo-first" aria-label="Usar como foto principal" title="Usar como principal">Principal</button>` : ''}
   </li>`;
 }
 function reviewRow(r, mode) {
@@ -688,12 +759,18 @@ function reviewRow(r, mode) {
   const busy = ['pending', 'running'].includes(r.agent?.status);
   const ready = !r.missing.length && !busy;
   const agentTag = busy ? tag('IA preparando', 'info') : r.agent?.status === 'done' ? tag('IA preparou', 'ok') : r.agent?.status === 'failed' ? tag('IA não conseguiu', 'danger') : '';
-  return `<li class="rev-row${ready ? '' : ' is-off'}" data-rev="${esc(r.id)}" data-title="${esc(r.title)}" data-refs="${esc(JSON.stringify(r.imageRefs))}">
+  const onlyPhoto = r.missing.length === 1 && r.missing[0] === 'pelo menos uma foto';
+  return `<li class="rev-row${ready ? '' : ' is-off'}" data-only-photo="${onlyPhoto ? 1 : 0}" data-rev="${esc(r.id)}" data-title="${esc(r.title)}" data-refs="${esc(JSON.stringify(r.imageRefs))}">
     <label class="rev-check"><input type="checkbox" data-change="rev-pick"${ready ? ' checked' : ''}${busy ? ' disabled' : ''} aria-label="${mode === 'send' ? 'Mandar' : 'Aprovar'} ${esc(r.name)}"><span>${mode === 'send' ? 'Mandar' : 'Aprovar'}</span></label>
     <div class="rev-main">
       <div class="rev-head"><strong>${esc(r.name)}</strong>${agentTag}${r.sellAs ? tag(r.sellAs, 'neutral') : ''}${r.price != null ? `<span class="mono rev-price">${money(r.price)}</span>` : ''}</div>
       ${editable ? `<label class="rev-title"><span class="sr-only">Nome no anúncio</span><input type="text" value="${esc(r.title)}" maxlength="160" placeholder="Nome do produto no anúncio"></label>` : `<p class="rev-title-ro">${esc(r.title || 'Sem nome no anúncio ainda')}</p>`}
       <ul class="rev-photos">${r.imageRefs.map(ref => reviewPhoto(ref, editable)).join('') || '<li class="rev-nophoto">Sem foto</li>'}</ul>
+      ${editable ? `<div class="rev-add">
+        ${button('Colar imagem', { action: 'rev-paste', icon: 'image', variant: 'small' })}
+        <label class="btn small ghost">${icon('upload')}<span>Enviar fotos</span><input type="file" accept="image/*" multiple hidden data-change="rev-upload"></label>
+        <span class="photo-status" data-rev-status role="status" aria-live="polite"></span>
+      </div>` : ''}
       ${r.missing.length ? `<p class="rev-missing">Falta: ${esc(r.missing.join(', '))}. <span>Abra a ficha para completar.</span></p>` : ''}
       ${r.agent?.dimsEstimated ? '<p class="rev-warn">Medidas e peso estimados pela IA: confira com a fita e a balança.</p>' : ''}
       ${r.agent?.notes ? `<details class="rev-notes"><summary>Recado da IA</summary><p>${esc(r.agent.notes)}</p></details>` : ''}

@@ -1391,3 +1391,11 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
   .rev-check { grid-auto-flow: column; justify-content: start; align-items: center; gap: 8px; font-size: 15px; }
   .rev-photo { width: 84px; height: 84px; }
 }
+/* Conferir vários: colar/enviar foto na linha e escolher a principal */
+.rev-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.rev-add .photo-status { font-size: 14px; color: var(--muted); }
+.rev-row.is-active { box-shadow: 0 0 0 3px rgb(245 196 0 / .55); }
+.rev-photo-main { position: absolute; left: 4px; bottom: 4px; padding: 3px 8px; border: 0; border-radius: 999px; background: rgb(11 34 25 / .78); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; opacity: 0; transition: opacity .15s var(--ease); }
+.rev-photo:hover .rev-photo-main, .rev-photo-main:focus-visible { opacity: 1; }
+.rev-photo:first-child .rev-photo-main { display: none; }
+@media (hover: none) { .rev-photo-main { opacity: 1; } }
