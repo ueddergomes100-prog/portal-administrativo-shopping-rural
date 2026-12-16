@@ -1,6 +1,6 @@
 // Inicialização, rotas (#/area/id), navegação lateral e delegação de eventos.
 // Cada tela é um módulo em js/views/ com: { id, title, icon, roles?, load, render, open?, actions?, forms? }.
-import { get } from './api.js';
+import { get, post } from './api.js';
 import { initAuth, storedSession, signOut, authMode } from './auth.js';
 import { esc, icon, initials, toast, closeLayers, closeTopLayer, formData, formError, errorState, loading, keepingFocus } from './ui.js';
 import { startLive } from './live.js';
@@ -25,10 +25,11 @@ import channelsView from './views/channels.js';
 import settingsHub from './views/settings-hub.js';
 import catalogGrid from './views/catalog-grid.js';
 import shippingView from './views/shipping.js';
+import shopeeSheetView from './views/shopee-sheet.js';
 import categoriesView from './views/categories.js';
 import siteCampaignView from './views/site-campaign.js';
 
-const VIEWS = [dashboard, products, queue, promotions, orders, agenda, campaigns, arts, leads, media, channelsView, integrations, team, historyView, account, settingsHub, catalogGrid, shippingView, categoriesView, siteCampaignView];
+const VIEWS = [dashboard, products, queue, promotions, orders, agenda, campaigns, arts, leads, media, channelsView, integrations, team, historyView, account, settingsHub, catalogGrid, shippingView, categoriesView, siteCampaignView, shopeeSheetView];
 const BY_ID = Object.fromEntries(VIEWS.map(v => [v.id, v]));
 
 // Menu de cada papel: só o que a pessoa usa no dia a dia. O resto fica em "Ajustes" (e continua
@@ -39,7 +40,7 @@ const MENU = {
   owner: [['Dia a dia', DAILY], ['Divulgação', PROMO]],
   manager: [['Dia a dia', DAILY], ['Divulgação', PROMO]],
   marketing: [['Dia a dia', ['inicio', 'artes', 'agenda']], ['Divulgação', ['campanhas', 'promocoes', 'leads', 'midia']]],
-  site: [['Dia a dia', ['inicio', 'fila', 'pedidos', 'artes']], ['Para consultar', ['produtos', 'promocoes', 'agenda']]]
+  site: [['Dia a dia', ['inicio', 'fila', 'planilha-shopee', 'pedidos', 'artes']], ['Para consultar', ['produtos', 'promocoes', 'agenda']]]
 };
 
 // Letra maior: preferência guardada só neste aparelho.
@@ -274,6 +275,7 @@ const LIVE = {
   inicio: ['publicationQueue', 'campaigns', 'promotions', 'artRequests', 'leads', 'orders', 'settings:workflow'],
   produtos: ['products', 'publicationQueue', 'settings:workflow'],
   fila: ['publicationQueue', 'products', 'campaigns', 'settings:workflow'],
+  'planilha-shopee': ['publicationQueue'],
   promocoes: ['promotions', 'publicationQueue', 'artRequests', 'campaigns'],
   pedidos: ['orders'],
   agenda: ['campaigns', 'promotions', 'artRequests'],
@@ -516,6 +518,24 @@ async function showLogin(message) {
   renderLogin(login, { config: app.config, message, onSignedIn: start });
 }
 
+// Volta da página da Shopee (Conexões › Ligar a loja). Quem entrou agora termina a ligação; o código sai
+// do endereço na hora e vale uma vez só.
+function takeShopeeReturn() {
+  if (location.pathname !== '/conexao-shopee') return null;
+  const q = new URLSearchParams(location.search);
+  history.replaceState(null, '', '/#/integracoes');
+  return { code: q.get('code') || '', shopId: q.get('shop_id') || '', mainAccountId: q.get('main_account_id') || '', state: q.get('state') || '' };
+}
+async function finishShopeeLink(params) {
+  if (!params.code) return toast('A Shopee não confirmou a autorização. Toque em “Ligar a loja” para tentar de novo.', 'warn');
+  toast('Terminando de ligar a Shopee…', 'info');
+  try {
+    const { shopName } = await post('/shopee/link/finish', params);
+    toast(`Shopee ligada${shopName ? `: ${shopName}` : ''}.`);
+  } catch (error) { toast(error.message, 'danger'); }
+  if (app.route.name === 'integracoes') await refresh();
+}
+
 let started = false;
 async function start() {
   try {
@@ -533,7 +553,9 @@ async function start() {
   document.getElementById('shell').hidden = false;
   app.data = null;
   app.route = { name: '', id: null };
+  const shopeeReturn = takeShopeeReturn();
   await onRoute();
+  if (shopeeReturn) await finishShopeeLink(shopeeReturn);
   refreshBadges();
   if (!started) {
     started = true;

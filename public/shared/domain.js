@@ -78,7 +78,8 @@ export const LISTING_STATUS = {
 // percent = comissão em %; fixed = tarifa fixa por venda em R$;
 // fixedBelow = se preenchido, a tarifa fixa só vale para preços ABAIXO desse valor.
 // integration: 'site' = site próprio (o portal publica no catálogo que o site lê);
-//              null = marketplace anunciado à mão pela equipe, que registra o link aqui.
+//              null = marketplace: a equipe anuncia lá e registra o link aqui (a Shopee, com a loja ligada,
+//              é feita pelo portal: listings.shopee.auto).
 // ---------------------------------------------------------------------------
 export const DEFAULT_CHANNELS = [
   { id: 'site', name: 'Site próprio', percent: 0, fixed: 0, fixedBelow: null, integration: 'site', active: true,
@@ -290,6 +291,7 @@ export const INTEGRATION_STATUS = {
 export const INTEGRATIONS = {
   uniplus: { name: 'Sistema da loja (UniPlus)', role: 'De onde vêm os produtos, o estoque e os preços', env: ['UNIPLUS_API_URL'] },
   site: { name: 'Site da loja', role: 'Produtos à venda no site e os pedidos que chegam por lá', env: ['STORE_API_TOKEN', 'STORE_PUBLIC_URL', 'PORTAL_PUBLIC_URL'] },
+  shopee: { name: 'Shopee', role: 'Anúncios, preço, estoque e pedidos da Shopee', env: ['SHOPEE_PARTNER_ID', 'SHOPEE_PARTNER_KEY'] },
   ga4: { name: 'Google Analytics', role: 'Quantas pessoas visitam o site e de onde vêm', env: ['GA4_PROPERTY_ID', 'GOOGLE_SERVICE_ACCOUNT_JSON'] },
   googleads: { name: 'Anúncios no Google', role: 'Quanto foi gasto em anúncios no Google e o que trouxe', env: ['GOOGLE_ADS_CUSTOMER_ID', 'GOOGLE_ADS_DEVELOPER_TOKEN', 'GOOGLE_ADS_CLIENT_ID', 'GOOGLE_ADS_CLIENT_SECRET', 'GOOGLE_ADS_REFRESH_TOKEN'] },
   metaads: { name: 'Anúncios no Instagram e Facebook', role: 'Quanto foi gasto em anúncios e quantas pessoas chegaram', env: ['META_AD_ACCOUNT_ID', 'META_ACCESS_TOKEN'] },

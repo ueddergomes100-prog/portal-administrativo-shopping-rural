@@ -23,10 +23,13 @@ Contrato com o site em `docs/SITE.md`; contas externas em `docs/INTEGRACOES.md`.
   estoque? A baixa é feita no UniPlus pelo caixa? Se for automática, criar no conector UniPlus a
   chamada de baixa a partir dos pedidos pagos (`orders`).
 
-## 3. Marketplaces (manual, por decisão da loja)
-- Shopee e Mercado Livre são anunciados à mão pela equipe; o portal guarda preço, taxa, link e marca
-  "preço mudou — atualizar anúncio" quando o dono altera o preço. **Não automatizar** a criação de
-  anúncios sem novo pedido da loja.
+## 3. Marketplaces
+- **Shopee pela planilha**: pronta; falta subir os 3 primeiros e ver se a Shopee aceita tudo.
+- **Shopee ligada**: pronta no portal (anúncio, preço, estoque e pedidos). Falta: conta de desenvolvedor, ligar a loja e
+  conferir com 1 produto de verdade (docs/INTEGRACOES.md). Próximos passos possíveis: promoção automática,
+  anúncio com variações, etiqueta pelo portal.
+- **Mercado Livre** é anunciado à mão; o portal guarda preço, taxa, link e marca "preço mudou — atualizar
+  anúncio". **Não automatizar** sem novo pedido da loja.
 
 ## 4. Indicadores de mídia — evolução
 - Pronto: resumo dos últimos 30 dias por fonte (`server/integrations/analytics.js`).

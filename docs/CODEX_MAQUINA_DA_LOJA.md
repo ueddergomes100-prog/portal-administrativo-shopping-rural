@@ -23,7 +23,8 @@ Responda e escreva tudo em português do Brasil.
   - O site próprio fica em https://shoppingrural.com. É outro projeto ("Site Shopping Rural"):
     NÃO altere esse projeto.
   - A loja não usa mais a Nuvemshop.
-  - Shopee e Mercado Livre são anunciados à mão. NÃO crie automação de anúncios.
+  - A Shopee é ligada pelo portal na Vercel (nada a fazer nesta máquina). O Mercado Livre é anunciado à
+    mão: NÃO crie automação de anúncios.
 - Quem usa o portal são pessoas mais velhas, pouco acostumadas com tecnologia. A interface foi
   simplificada (palavras do dia a dia, letra grande, menu curto por função, Início com "Para resolver
   agora", botão "Letra maior"). Se mexer em qualquer tela ou mensagem, siga AGENTS.md → "Quem usa"

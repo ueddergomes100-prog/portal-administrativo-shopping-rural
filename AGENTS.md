@@ -64,7 +64,8 @@ o número do Início deixou de ser conferido a cada 2 min (agora 10 min, como re
   **Agenda** junto com promoções e prazos de arte. Campanha também pode pedir arte junto.
 - **Vendas na internet** (papel `site`): prepara fotos, texto e título para o Google dos produtos
   escolhidos, manda para aprovação e coloca à venda depois de aprovado: **Colocar à venda no site**
-  põe o produto no catálogo do site próprio; na Shopee e no Mercado Livre anuncia à mão no painel e
+  põe o produto no catálogo do site próprio; **Colocar à venda na Shopee** cria o anúncio lá (com a loja
+  ligada em Conexões); no Mercado Livre (e na Shopee sem a ligação) anuncia à mão no painel e
   marca **Já anunciei** com o link no portal.
   Numa loja pequena o **dono ou o gerente** fazem tudo isso também (`isPreparer`/`preparersFor` em
   `domain.js`); sem ninguém na função "Vendas na internet", as tarefas de preparar aparecem no Início do dono.
@@ -194,8 +195,16 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
   preparar, pesquisa o produto na internet, tira as fotos das páginas, preenche só o que está em branco e
   deixa em Preparando para Vendas na internet conferir (detalhes em docs/INTEGRACOES.md).
   "Colocar à venda no site" entra no catálogo (preço novo vale na hora; "Tirar do site" remove);
-  Shopee/ML com link marcado à mão; preço alterado marca "atualizar anúncio". "À venda" quando todos
+  Mercado Livre com link marcado à mão; preço alterado marca "atualizar anúncio". "À venda" quando todos
   os canais concluírem.
+- **Shopee** (autorizada pela loja em 14/12/2026; `server/integrations/shopee.js` = assinatura, tokens e chamadas;
+  `server/services/shopee-link|listing|sync|orders.js`): com a loja ligada, `listings.shopee.auto: true` = o portal
+  cuida de preço, estoque e pausa; sem `auto` = feito à mão. O canal continua com `integration: null`. Escolhas do
+  anúncio em `item.shopee`; fila de atualizações em `integrations/shopeeSync`. Promoções seguem como tarefa à mão.
+  Pedidos da Shopee (`orders`, `channel: 'shopee'`) são só para ver: o andamento é feito no painel da Shopee.
+  Sem a loja ligada, vale a **Planilha da Shopee** (`server/services/shopee-sheet.js`, `server/integrations/shopee-sheet.js`,
+  `views/shopee-sheet.js`): modelo oficial em `server/assets/`, preenchido sem mexer no resto do arquivo.
+  Sem App configurado ou sem a loja ligada, o resto não aparece. Testes: `tests/helpers/fake-shopee.js`.
 - **Cadastro em grade** (`views/catalog-grid.js`, `#/cadastro?ids=…`): marcar vários em Produtos, colar as
   fotos e preencher em cartões, enviar tudo por `POST /api/queue/bulk` (catálogo do site refeito uma vez).
   Só para quem prepara: com **"Cada um faz a sua parte"** ligado, o dono marca vários e toca em **Mandar
@@ -253,8 +262,8 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
 ## O que falta — ver `docs/ROADMAP.md` e `docs/INTEGRACOES.md`
 
 Ligar o site próprio (catálogo + pedidos + gateway, ver `docs/SITE.md`); conectar as contas reais
-(Google, Meta) e validar; definir a baixa de estoque. **Não** automatizar anúncios na Shopee/ML:
-decisão da loja.
+(Google, Meta) e validar; definir a baixa de estoque; criar a conta de desenvolvedor e ligar a Shopee (passo a passo em
+`docs/INTEGRACOES.md`). **Não** automatizar anúncios no Mercado Livre: decisão da loja.
 
 ## Antes de entregar uma mudança
 

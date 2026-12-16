@@ -7,6 +7,7 @@ import {
 } from '../ui.js';
 import { QUEUE_STAGES, QUEUE_FLOW, PRIORITIES, LISTING_STATUS, DEFAULT_SITE_CATEGORIES, SITE_PETS, SITE_UNITS, SITE_TAGS, canApprove } from '../../shared/domain.js';
 import { pricingEditor, pricingSummary, readPricing, pricingInputs, pricingChanges } from './pricing.js';
+import { shopeeListingCard, canBulkShopee, shopeeActions, shopeeInputs, shopeeForms } from './queue-shopee.js';
 import { uploadFile } from '../upload.js';
 import { prepareProductPhoto, photoFile, canUndoCut, rememberOriginal, originalOf, forgetOriginal } from '../photo-studio.js';
 
@@ -48,7 +49,7 @@ function card(item, pick = null) {
     ? `<li><label class="q-card q-pick${pick.has(item.id) ? ' is-picked' : ''}${failed ? ' has-error' : ''}"><input type="checkbox" class="q-check" data-change="pick" value="${esc(item.id)}"${pick.has(item.id) ? ' checked' : ''} aria-label="Marcar ${esc(item.productSnapshot.name)}">`
     : `<li><button class="q-card${failed ? ' has-error' : ''}" data-action="open" data-id="${esc(item.id)}">`;
   return `${open}
-    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${agentTag(item)}</span>
+    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${item.listings?.shopee?.syncError || item.listings?.shopee?.contentError ? tag('Problema na Shopee', 'danger') : ''}${agentTag(item)}</span>
     <strong class="q-title">${esc(item.productSnapshot.name)}</strong>
     ${first ? `<span class="q-price"><span class="mono">${money(first.price)}</span>${first.promoPrice ? `<span class="q-promo mono">na promoção ${money(first.promoPrice)}</span>` : ''}</span>` : ''}
     <span class="q-channels" aria-label="Onde vai vender">${listingsOf(item).map(({ channel, listing }) => `<span class="q-chan${listing.status === 'done' ? ' is-done' : ''}">${listing.status === 'done' ? icon('check') : ''}${esc(channel.name)}</span>`).join('')}</span>
@@ -87,6 +88,7 @@ function pickBar(n, can = {}) {
       ${can.agent ? button('Preparar com IA', { action: 'bulk-agent', icon: 'image', variant: 'small', disabled: !n }) : ''}
       ${can.send ? button('Conferir e mandar para aprovação', { action: 'bulk-review', icon: 'check', variant: 'primary small', disabled: !n, data: { mode: 'send' } }) : ''}
       ${can.approve ? button('Conferir e aprovar', { action: 'bulk-review', icon: 'check', variant: 'primary small', disabled: !n, data: { mode: 'approve' } }) : ''}
+      ${can.shopee ? button('Colocar à venda na Shopee', { action: 'bulk-shopee', icon: 'send', variant: 'primary small', disabled: !n }) : ''}
     </div>
   </div>`;
 }
@@ -135,7 +137,8 @@ const view = {
       variations: allItems.some(i => i.can?.changeSellAs),
       agent: allItems.some(i => i.can?.runAgent),
       send: allItems.some(i => i.can?.editContent),
-      approve: canApprove(user) && allItems.some(i => i.stage === 'review')
+      approve: canApprove(user) && allItems.some(i => i.stage === 'review'),
+      shopee: allItems.some(canBulkShopee)
     };
     const canBulk = Object.values(bulkCan).some(Boolean);
     if (!canBulk) state.picking = false;
@@ -176,7 +179,11 @@ const view = {
         : `<section class="panel">${empty({ title: state.tab === 'blocked' ? 'Nenhum produto pausado' : 'Nenhum produto guardado', ic: 'archive' })}</section>`;
     }
     const how = `<ol class="how" aria-label="Como funciona">${HOW.map(([title, text]) => `<li><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ol>`;
-    return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead })}
+    // Shopee sem a loja ligada: atalho para a planilha, com quantos já dá para baixar.
+    const sheet = allItems.filter(i => i.can?.sheet);
+    const sheetReady = sheet.filter(i => ['approved', 'published'].includes(i.stage) && !i.listings?.shopee?.sheetAt).length;
+    const actions = sheet.length ? `<a class="btn" href="#/planilha-shopee">${icon('download')}<span>Planilha da Shopee${sheetReady ? ` (${num(sheetReady)})` : ''}</span></a>` : '';
+    return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead, actions })}
       ${how}${tabs}${filters}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
   },
 
@@ -245,6 +252,7 @@ const view = {
 
   inputs: {
     ...pricingInputs,
+    ...shopeeInputs,
     counter(ctx, el) {
       const out = el.closest('.field').querySelector('.counter');
       if (out) out.textContent = `${el.value.length}/${el.maxLength}`;
@@ -256,6 +264,7 @@ const view = {
   },
 
   actions: {
+    ...shopeeActions({ afterChange, stopPicking }),
     tab(ctx, el) { ctx.state.tab = el.dataset.tab; ctx.state.focus = null; ctx.rerender(); },
 
     'pick-toggle'(ctx) {
@@ -513,16 +522,18 @@ const view = {
     async 'remove-listing'(ctx, el) {
       const item = ctx.state.current;
       const channel = item.channels.find(c => c.id === el.dataset.channel);
+      const shopee = channel.id === 'shopee' && item.listings?.shopee?.auto;
       const site = channel.integration === 'site';
       const ok = await confirmDialog({
-        title: site ? 'Tirar do site?' : `Desmarcar o anúncio em ${channel.name}?`,
-        text: site ? 'O produto sai do site na hora. Dá para colocar de novo depois.' : `${esc(channel.name)} volta para “Falta colocar à venda”. Se precisar, pause também o anúncio lá em ${esc(channel.name)}.`,
-        confirmLabel: site ? 'Tirar do site' : 'Desmarcar',
+        title: site ? 'Tirar do site?' : shopee ? 'Tirar da Shopee?' : `Desmarcar o anúncio em ${channel.name}?`,
+        text: site ? 'O produto sai do site na hora. Dá para colocar de novo depois.' : shopee ? 'O anúncio fica pausado na Shopee: ninguém mais compra por lá. Dá para colocar de novo depois, sem perder as avaliações.' : `${esc(channel.name)} volta para “Falta colocar à venda”. Se precisar, pause também o anúncio lá em ${esc(channel.name)}.`,
+        confirmLabel: site ? 'Tirar do site' : shopee ? 'Tirar da Shopee' : 'Desmarcar',
         tone: 'danger'
       });
       if (ok === null) return;
-      await del(`/queue/${item.id}/listings/${channel.id}`);
-      toast(site ? 'Produto tirado do site.' : `Anúncio em ${channel.name} desmarcado.`);
+      const { item: after } = await del(`/queue/${item.id}/listings/${channel.id}`);
+      if (after?.warning) toast(after.warning, 'warn');
+      else toast(site ? 'Produto tirado do site.' : shopee ? 'Produto tirado da Shopee.' : `Anúncio em ${channel.name} desmarcado.`);
       await afterChange(ctx, item.id);
     },
 
@@ -531,13 +542,14 @@ const view = {
       const item = ctx.state.current;
       const channel = item.channels.find(c => c.id === el.dataset.channel);
       const listing = item.listings?.[channel.id] || {};
+      const adopts = channel.id === 'shopee' && item.can.shopee && !listing.auto;
       openModal({
         title: `${listing.status === 'done' ? 'Atualizar anúncio' : 'Anúncio feito'} em ${channel.name}`,
         body: `<form data-form="recordListing" id="listingForm" class="form-grid" data-channel="${esc(channel.id)}">
           <div class="full callout-plain">
-            <p><strong>Anuncie com estes valores:</strong></p>
+            <p><strong>${adopts ? 'O portal vai pôr estes valores no anúncio:' : 'Anuncie com estes valores:'}</strong></p>
             <p class="mono">Preço ${money(channel.price)}${channel.promoPrice ? ` · na promoção ${money(channel.promoPrice)} de ${date(item.promoStart)} a ${date(item.promoEnd)}` : ''}</p>
-            <p class="hint">O título, a descrição e as fotos estão em “Texto e fotos do anúncio”, nesta mesma tela.</p>
+            <p class="hint">${adopts ? 'Com o link salvo, o preço e o estoque da Shopee passam a mudar sozinhos. Anúncio com variações dentro dele continua à mão.' : 'O título, a descrição e as fotos estão em “Texto e fotos do anúncio”, nesta mesma tela.'}</p>
           </div>
           ${field('url', 'Link do anúncio', { type: 'url', full: true, placeholder: 'https://…', value: listing.url || '', hint: 'Copie o endereço da página do anúncio e cole aqui.' })}
           ${field('externalId', 'Número do anúncio (se não tiver o link)', { full: true, max: 120, value: listing.externalId || '' })}
@@ -608,6 +620,7 @@ const view = {
   },
 
   forms: {
+    ...shopeeForms({ afterChange }),
     async pricing(ctx, data, form) {
       const item = ctx.state.current;
       await patch(`/queue/${item.id}/pricing`, { ...data, ...readPricing(form) });
@@ -616,9 +629,11 @@ const view = {
     },
     async recordListing(ctx, data, form) {
       const item = ctx.state.current;
-      await post(`/queue/${item.id}/listings/${form.dataset.channel}`, data);
+      const { item: saved } = await post(`/queue/${item.id}/listings/${form.dataset.channel}`, data);
       closeTopLayer();
-      toast('Anúncio salvo.');
+      if (form.dataset.channel === 'shopee' && item.can.shopee) {
+        toast(saved.listings.shopee.auto ? 'Anúncio salvo. O portal passa a cuidar do preço e do estoque.' : 'Anúncio salvo, mas continua à mão: não achei o número dele no link, ou ele tem variações.', saved.listings.shopee.auto ? undefined : 'warn');
+      } else toast('Anúncio salvo.');
       await afterChange(ctx, item.id);
     },
     async content(ctx, data) {
@@ -850,6 +865,7 @@ function nextStep(item, workflow) {
   else if (item.stage === 'preparing' && item.can.editContent) text = 'Preencha <strong>Texto e fotos do anúncio</strong> aqui embaixo, toque em <strong>Salvar texto e fotos</strong> e depois em <strong>Mandar para aprovação</strong>, no rodapé.';
   else if (item.stage === 'review' && can('approved')) text = 'Confira o texto e as fotos aqui embaixo. Se estiver tudo certo, toque em <strong>Aprovar</strong>, no rodapé.';
   else if (item.stage === 'approved' && item.can.publish && pendingSite) text = 'Aprovado! Desça até <strong>Onde está à venda</strong> e toque em <strong>Colocar à venda no site</strong>.';
+  else if (item.stage === 'approved' && item.can.shopee && item.listings?.shopee?.status !== 'done') text = 'Aprovado! Desça até <strong>Onde está à venda</strong> e toque em <strong>Colocar à venda na Shopee</strong>.';
   else if (item.stage === 'approved' && item.can.publish) text = 'Aprovado! Anuncie na Shopee e no Mercado Livre e marque <strong>Já anunciei</strong> em cada um, lá embaixo.';
   // "Cada um faz a sua parte": quem não prepara fica sabendo que a vez é da pessoa de Vendas na internet.
   else if (workflow?.split && ['selected', 'preparing'].includes(item.stage)) text = 'Esperando a pessoa de Vendas na internet preparar fotos e texto. Quando ela mandar, aparece no seu Início para aprovar.';
@@ -976,7 +992,8 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
         const done = listing.status === 'done';
         const status = LISTING_STATUS[listing.status] || LISTING_STATUS.idle;
         const can = item.can.publish;
-        const actions = !can ? '' : site
+        const shopee = channel.id === 'shopee' && (item.can.shopee || listing.auto) ? shopeeListingCard(item, listing) : null;
+        const actions = !can ? '' : shopee ? (item.can.shopee ? shopee.actions : '') : site
           ? (done ? button('Tirar do site', { action: 'remove-listing', icon: 'pause', variant: 'ghost small danger-text', data: { channel: channel.id } })
                   : button('Colocar à venda no site', { action: 'publish-site', icon: 'send', variant: 'primary small' }))
           : (done ? [
@@ -985,12 +1002,14 @@ function renderItem(ctx, item, entries, campaigns, channels, product = null) {
             ].join('')
                   : button('Já anunciei', { action: 'record-listing', icon: 'check', variant: 'primary small', data: { channel: channel.id } }));
         return `<li class="listing">
-          <div class="listing-head"><strong>${esc(channel.name)}</strong>${tag(status.label, status.tone)}${listing.needsUpdate ? tag('O preço mudou: atualize o anúncio', 'warn') : ''}</div>
+          <div class="listing-head"><strong>${esc(channel.name)}</strong>${tag(status.label, status.tone)}${listing.needsUpdate ? tag(shopee?.warning || 'O preço mudou: atualize o anúncio', 'warn') : ''}</div>
           <p class="listing-meta">
-            ${done ? `${site ? 'No site' : 'Anunciado'} desde ${dateTime(listing.publishedAt)}${listing.by ? ` · ${esc(listing.by)}` : ''}` : site ? 'Ainda não está no site.' : `Anuncie em ${esc(channel.name)} e depois toque em “Já anunciei” para guardar o link.`}
+            ${done ? `${site ? 'No site' : 'Anunciado'} desde ${dateTime(listing.publishedAt)}${listing.by ? ` · ${esc(listing.by)}` : ''}` : site ? 'Ainda não está no site.' : shopee ? shopee.text : channel.id === 'shopee' && item.can.sheet ? 'Entra sozinho na <a href="#/planilha-shopee">planilha da Shopee</a>, para subir todos de uma vez. Se já anunciou à mão, toque em “Já anunciei”.' : `Anuncie em ${esc(channel.name)} e depois toque em “Já anunciei” para guardar o link.`}
             ${listing.externalId && !site ? ` · código <span class="mono">${esc(listing.externalId)}</span>` : ''}
             ${listing.url ? ` · <a href="${esc(listing.url)}" target="_blank" rel="noopener noreferrer">ver ${site ? 'no site' : 'anúncio'} ${icon('external')}</a>` : ''}
+            ${done && shopee ? `<br>${shopee.text}` : ''}
           </p>
+          ${shopee?.problem || ''}
           ${actions ? `<div class="listing-actions">${actions}</div>` : ''}
         </li>`;
       }).join('')}</ul>

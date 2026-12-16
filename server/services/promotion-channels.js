@@ -3,7 +3,7 @@
 // - A promoção escolhe ONDE vale (site, Shopee, Mercado Livre…) e os ANÚNCIOS que estão à venda ali,
 //   com um preço de promoção por lugar (o preço normal de cada lugar vem do anúncio).
 // - Aprovada: no site, o preço da promoção e as datas entram no anúncio e o site começa/termina
-//   sozinho. Shopee e Mercado Livre são anunciados à mão (decisão da loja): a promoção ganha a tarefa
+//   sozinho. Na Shopee (mesmo com a loja ligada) e no Mercado Livre a promoção é cadastrada à mão: ganha a tarefa
 //   "cadastrar na Shopee", que aparece em "Para resolver agora" até alguém marcar como feita.
 // - Cancelada ou editada depois de aprovada: sai do site (volta o que o anúncio tinha antes) e, onde
 //   já tinha sido cadastrada à mão, vira a tarefa "tirar a promoção da Shopee".
@@ -137,7 +137,7 @@ export async function applyPromotion(user, promo) {
       await repriceItem(user, item, input, { promotion: { id: promo.id, name: promo.name, start: promo.start, end: promo.end, previous } });
     }
   });
-  // Marketplaces (anunciados à mão): uma tarefa por lugar onde a promoção tem produto.
+  // Marketplaces (promoção cadastrada à mão): uma tarefa por lugar onde a promoção tem produto.
   const tasks = {};
   for (const channel of channels.filter(c => c.integration !== 'site' && (promo.channels || []).includes(c.id))) {
     if ((promo.items || []).some(pi => pi.channels?.[channel.id])) tasks[channel.id] = { status: 'pending', since: new Date().toISOString() };

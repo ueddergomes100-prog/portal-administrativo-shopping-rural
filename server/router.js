@@ -7,7 +7,11 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove } from './services/queue.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove, shopeeForm, publishToShopee } from './services/queue.js';
+import { startLink, finishLink, unlink } from './services/shopee-link.js';
+import { searchCategories } from './services/shopee-listing.js';
+import { sheetScreen, downloadSheet, confirmSheet, saveSheetBoxes, sheetPhoto } from './services/shopee-sheet.js';
+import { shopeeTick, shopeeDaily, syncShopeeNow } from './services/shopee-orders.js';
 import { runInBackground as runListingAgent, agentEnabled } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
@@ -37,6 +41,13 @@ const ENTITY = '(campaigns|promotions|arts|leads)';
 const APP_VERSION = process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || `local-${Date.now()}`;
 // Catálogo: a CDN da Vercel guarda por 30 s e serve a versão anterior enquanto atualiza.
 const CATALOG_CACHE = 'public, max-age=0, s-maxage=30, stale-while-revalidate=300';
+
+// Endereço deste portal visto por quem chamou (para links que outro sistema abre).
+function originOf(req) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const local = /^(localhost|127\.0\.0\.1)(:|$)/.test(host);
+  return `${local ? 'http' : 'https'}://${host}`;
+}
 
 // [método, padrão, handler, opções]. `:nome` vira parâmetro.
 // auth: 'user' (padrão) | 'public' | 'connector' | 'leads' (LEADS_WEBHOOK_TOKEN) | 'store' (STORE_API_TOKEN).
@@ -98,6 +109,7 @@ const routes = [
     const result = await saveCatalog(items, { mode, source: 'connector', allIds });
     if (allIds) result.received = allIds.length;
     await recordUniplusHeartbeat(result, { force: mode === 'full' });
+    await shopeeTick().catch(error => console.error('[shopee] batida:', error.message)); // a cada 10 min: pedidos e o que falhou
     return result;
   }, { auth: 'connector', bodyLimit: 4_000_000 }],
 
@@ -122,6 +134,9 @@ const routes = [
   ['POST', '/api/queue/:id/sell-as', async ({ user, params, body }) => ({ item: await changeSellAs(user, params.id, body) })],
   ['POST', '/api/queue/:id/agent', async ({ user, params }) => ({ item: await requestAgent(user, params.id) })],
   ['POST', '/api/queue/:id/site', async ({ user, params }) => ({ item: await publishToSite(user, params.id) })],
+  // Shopee (com a loja ligada): sugestões para conferir (?category= troca a categoria) e "Colocar à venda".
+  ['GET', '/api/queue/:id/shopee', ({ user, params, query }) => shopeeForm(user, params.id, { categoryId: query.category })],
+  ['POST', '/api/queue/:id/shopee', async ({ user, params, body }) => ({ item: await publishToShopee(user, params.id, body) })],
   ['POST', '/api/queue/:id/listings/:channel', async ({ user, params, body }) => ({ item: await recordListing(user, params.id, params.channel, body) })],
   ['DELETE', '/api/queue/:id/listings/:channel', async ({ user, params }) => ({ item: await removeListing(user, params.id, params.channel) })],
 
@@ -174,6 +189,7 @@ const routes = [
     const synced = await syncAllMetrics({ minAgeHours: config.cronSecret ? 1 : 6 });
     // Anúncios que ficaram na fila do agente de IA (ninguém abriu a tela desde então).
     if (agentEnabled()) await runListingAgent();
+    await shopeeDaily().catch(error => console.error('[shopee] conferência diária:', error.message));
     return { synced };
   }, { auth: 'public' }],
 
@@ -197,6 +213,20 @@ const routes = [
     await audit(user, { action: 'integrations.settings', entity: 'integrations', entityId: params.id, summary: `Atualizou preferências de ${params.id}`, ...change });
     return { integrations: await listIntegrations() };
   }],
+
+  // Shopee: ligar a loja (a pessoa autoriza na página da Shopee e volta em /conexao-shopee) e atualizar.
+  ['POST', '/api/shopee/link', ({ user }) => startLink(user)],
+  ['POST', '/api/shopee/link/finish', ({ user, body }) => finishLink(user, body)],
+  ['DELETE', '/api/shopee/link', ({ user }) => unlink(user)],
+  ['POST', '/api/shopee/sync', ({ user }) => { requireRole(user, ['owner', 'manager', 'site']); return syncShopeeNow(); }],
+  // Planilha "Adicionar em massa" da Shopee: lista, arquivo pronto, peso e medidas, "já subi" e as fotos
+  // em JPG (públicas: é a Shopee que abre o link).
+  ['GET', '/api/shopee/sheet', ({ user }) => sheetScreen(user)],
+  ['POST', '/api/shopee/sheet', ({ req, user, body }) => downloadSheet(user, body, { origin: originOf(req) })],
+  ['POST', '/api/shopee/sheet/boxes', ({ user, body }) => saveSheetBoxes(user, body)],
+  ['POST', '/api/shopee/sheet/done', ({ user, body }) => confirmSheet(user, body)],
+  ['GET', '/api/shopee/fotos/:id/:key([a-f0-9]+).jpg', ({ params }) => sheetPhoto(params.id, params.key), { auth: 'public' }],
+  ['GET', '/api/shopee/categories', async ({ user, query }) => { requireRole(user, ['owner', 'manager', 'site']); return { categories: await searchCategories(query.search) }; }],
 
   // Histórico
   ['GET', '/api/audit', async ({ user, query }) => {
@@ -287,6 +317,10 @@ async function handleRequest(req, res, pathname, searchParams) {
     const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readJsonBody(req, route.bodyLimit) : {};
     const result = await route.handler({ req, params, query, body, user });
     await flushLive();
+    if (result?.__bytes) {
+      res.writeHead(200, { ...extraHeaders, 'Content-Type': result.type, 'Cache-Control': result.cache, 'X-Content-Type-Options': 'nosniff' });
+      return void res.end(result.__bytes);
+    }
     if (result?.__file) {
       // Imagem do catálogo: cache de 1 h no navegador/CDN do site.
       res.writeHead(200, { ...extraHeaders, 'Content-Type': result.__file.type, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });

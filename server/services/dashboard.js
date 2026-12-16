@@ -3,6 +3,8 @@ import { getStore, C } from '../store/index.js';
 import { listIntegrations } from './integrations.js';
 import { listAudit } from '../audit.js';
 import { getChannels, getWorkflow } from './settings.js';
+import { linkedShopId } from '../integrations/shopee.js';
+import { waitsForSheet } from './shopee-sheet.js';
 import { TASK_ROLES } from './promotion-channels.js';
 import { canApprove, promotionPhase, todayInSaoPaulo, QUEUE_STAGES, isPreparer } from '../../public/shared/domain.js';
 
@@ -39,11 +41,17 @@ export async function dashboard(user) {
   }
   if (user.role === 'site' || (!hasSiteTeam && isPreparer(user, workflow))) {
     queue.filter(i => ['selected', 'preparing'].includes(i.stage)).forEach(i => push('queue', i.id, `Preparar fotos e texto de ${i.productSnapshot.name}`, i.stage === 'selected' ? 'Este produto foi escolhido para vender na internet.' : 'Já começou. Termine e mande para aprovação.', `fila/${i.id}`, 'Preparar'));
+    // Shopee sem a loja ligada: um lembrete só, com a planilha, em vez de um por produto.
+    const bySheet = new Set((await linkedShopId()) ? [] : queue.filter(i => ['approved', 'published'].includes(i.stage) && waitsForSheet(i)).map(i => i.id));
+    const toDownload = queue.filter(i => bySheet.has(i.id) && !i.listings?.shopee?.sheetAt).length;
+    const toUpload = bySheet.size - toDownload;
+    if (toDownload) push('queue', 'planilha-shopee', `Subir ${toDownload === 1 ? '1 produto' : `${toDownload} produtos`} na Shopee`, 'Veja o que está pronto, baixe a planilha e suba no painel da Shopee.', 'planilha-shopee', 'Abrir a planilha');
+    if (toUpload) push('queue', 'planilha-shopee-subir', `Confirmar ${toUpload === 1 ? '1 produto' : `${toUpload} produtos`} da planilha da Shopee`, 'A planilha foi baixada. Depois de subir no painel da Shopee, toque em “Já subi”.', 'planilha-shopee', 'Abrir a planilha');
     // Aprovados (ou já à venda com marketplace a atualizar) que ainda têm canal pendente.
     queue.filter(i => ['approved', 'published'].includes(i.stage)).forEach(i => {
-      const pending = (i.channels || []).filter(c => i.listings?.[c.id]?.status !== 'done' || i.listings[c.id].needsUpdate);
+      const pending = (i.channels || []).filter(c => (i.listings?.[c.id]?.status !== 'done' && !(c.id === 'shopee' && bySheet.has(i.id))) || i.listings?.[c.id]?.needsUpdate || i.listings?.[c.id]?.syncError || i.listings?.[c.id]?.contentError);
       if (!pending.length) return;
-      const outdated = pending.some(c => i.listings?.[c.id]?.needsUpdate);
+      const outdated = pending.some(c => ['needsUpdate', 'syncError', 'contentError'].some(key => i.listings?.[c.id]?.[key]));
       push('queue', i.id, `${outdated ? 'Atualizar o anúncio de' : 'Colocar à venda:'} ${i.productSnapshot.name}`, `Falta em: ${pending.map(c => c.name).join(', ')}.`, `fila/${i.id}`, outdated ? 'Atualizar' : 'Colocar à venda');
     });
   }
@@ -64,8 +72,10 @@ export async function dashboard(user) {
   }
   // Pedidos do site esperando a equipe da loja.
   if (['owner', 'manager', 'site'].includes(user.role)) {
-    orders.filter(o => o.status === 'pago').forEach(o => push('orders', o.id, `Separar o pedido de ${o.customer?.name || 'um cliente'}`, `Pedido ${o.number}, já pago · ${items(o.items?.length || 0)}.`, `pedidos/${o.id}`, 'Ver o pedido'));
-    orders.filter(o => o.status === 'separando').forEach(o => {
+    // Da Shopee: etiqueta e envio são no painel dela (o portal só lembra).
+    orders.filter(o => o.channel === 'shopee' && o.status === 'pago').forEach(o => push('orders', o.id, `Enviar pela Shopee: ${o.items?.[0]?.name || `pedido ${o.number}`}`, `Pedido ${o.number} · ${items(o.items?.length || 0)}${o.shipBy ? ` · despachar até ${br(todayInSaoPaulo(new Date(o.shipBy)))}` : ''}.${o.attention ? ` ${o.attention}` : ''}`, `pedidos/${o.id}`, 'Ver o pedido'));
+    orders.filter(o => o.channel !== 'shopee' && o.status === 'pago').forEach(o => push('orders', o.id, `Separar o pedido de ${o.customer?.name || 'um cliente'}`, `Pedido ${o.number}, já pago · ${items(o.items?.length || 0)}.`, `pedidos/${o.id}`, 'Ver o pedido'));
+    orders.filter(o => o.channel !== 'shopee' && o.status === 'separando').forEach(o => {
       const pickup = o.delivery?.method === 'retirada';
       push('orders', o.id, pickup ? `Avisar ${o.customer?.name || 'o cliente'} que pode retirar` : `Enviar o pedido de ${o.customer?.name || 'um cliente'}`, `Pedido ${o.number} · ${pickup ? 'vai buscar na loja' : 'entrega em casa'}.`, `pedidos/${o.id}`, 'Ver o pedido');
     });

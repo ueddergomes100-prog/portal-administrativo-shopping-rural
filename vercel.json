@@ -3,7 +3,7 @@
   "framework": null,
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 300 }
+    "api/index.js": { "maxDuration": 300, "includeFiles": "server/assets/**" }
   },
   "crons": [
     { "path": "/api/cron/metrics", "schedule": "0 9 * * *" }

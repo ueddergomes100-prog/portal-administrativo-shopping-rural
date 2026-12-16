@@ -114,6 +114,18 @@ export const config = {
     contact: env('MELHOR_ENVIO_CONTACT')
   },
 
+  // Shopee (Open Platform, API v2): anúncio, estoque, preço e pedidos. ID e chave são do App criado em
+  // open.shopee.com; a loja é ligada em Ajustes › Conexões. Sem eles, a Shopee segue à mão.
+  shopee: {
+    partnerId: Number(env('SHOPEE_PARTNER_ID')) || 0,
+    partnerKey: env('SHOPEE_PARTNER_KEY'),
+    sandbox: env('SHOPEE_SANDBOX') === 'true',
+    // Só para trocar de endereço (a Shopee tem um por região) ou nos testes.
+    apiUrl: env('SHOPEE_API_URL').replace(/\/$/, ''),
+    authUrl: env('SHOPEE_AUTH_URL'),
+    raceWaitMs: 1500
+  },
+
   // Indicadores sincronizados automaticamente a cada N horas (0 = só manual).
   metricsSyncHours: Number(process.env.METRICS_SYNC_HOURS ?? 6) || 0,
   // GA4: sem GOOGLE_SERVICE_ACCOUNT_JSON, usa a mesma conta de serviço do Firebase (é só dar a ela

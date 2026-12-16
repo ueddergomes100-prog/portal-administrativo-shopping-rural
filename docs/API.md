@@ -62,7 +62,17 @@ Fonte: `server/router.js`. Regras: `server/services/*`. Papéis: `owner`, `manag
 | POST | `/queue/:id/agent` | quem prepara¹ ou aprovador | pede para o agente de IA preparar fotos e texto (etapas Escolhido/Preparando; precisa de `ANTHROPIC_API_KEY`). Roda em segundo plano; acompanhe por `item.agent` (`status`, `notes`, `sources`, `costUsd`, `error`) |
 | POST | `/queue/:id/site` | quem prepara¹ | publica no catálogo do site próprio (gera `slug` e link). Aprovar (`transition` → `approved`) já faz isso sozinho quando os dados do site estão completos |
 | POST | `/queue/:id/listings/:channel` | quem prepara¹ | registra anúncio feito à mão em marketplace: `{url (https), externalId?, note?}` |
-| DELETE | `/queue/:id/listings/:channel` | quem prepara¹ | tira do site / desfaz registro do marketplace |
+| DELETE | `/queue/:id/listings/:channel` | quem prepara¹ | tira do site / pausa na Shopee (`auto`) / desfaz registro do marketplace. `item.warning` se a Shopee não respondeu |
+| GET | `/queue/:id/shopee?category=` | quem prepara¹ | sugestões para a Shopee: `{name, category, suggested[], brand, brandNames[], attributes[], box, tax, price, stock, missing[]}` |
+| POST | `/queue/:id/shopee` | quem prepara¹ | cria ou atualiza o anúncio: `{name, categoryId, brand, attributes:{id:{values[],unit?}}, box?, tax?}` ou `{auto:true}` (sugestões) |
+| GET | `/shopee/sheet` | quem prepara¹, quem aprova | planilha da Shopee: `{linked, canUse, items:[{id,name,group,reasons,alerts,photos,price,stock,box,boxEstimated,sheetAt,priceChanged}]}`; `group`: ready, box, fix, sent, preparing |
+| POST | `/shopee/sheet` | quem prepara¹ | `{ids}` → `{filename, data (base64 .xlsx), count, left}` e anota `sheetAt` |
+| POST | `/shopee/sheet/boxes` · `/shopee/sheet/done` | quem prepara¹ | `{items:[{id, box}]}` peso e medidas · `{ids}` "já subi" |
+| GET | `/shopee/fotos/:id/:chave.jpg` | público | foto do anúncio em JPG (só aprovado e marcado para a Shopee) |
+| GET | `/shopee/categories?search=` | dono, gerente, vendas na internet | categorias finais da Shopee |
+| POST | `/shopee/link` · `/shopee/link/finish` | dono, gerente, vendas na internet | `{url}` para autorizar · `{code, shopId, state}` da volta |
+| DELETE | `/shopee/link` | dono, gerente | desliga a loja |
+| POST | `/shopee/sync` | dono, gerente, vendas na internet | busca pedidos e confere preço e estoque: `{received, sent, failed}` |
 
 ¹ **Quem prepara** (`isPreparer` em `domain.js`): site, dono e gerente; com "Cada um faz a sua parte" ligado
 (`settings/workflow`), só site.

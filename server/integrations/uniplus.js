@@ -9,6 +9,7 @@ import { getStore, C } from '../store/index.js';
 import { setIntegrationState } from '../services/integrations.js';
 import { invalidateProductCache } from '../services/products.js';
 import { touchCatalogProducts } from '../services/catalog.js';
+import { touchShopeeProducts } from '../services/shopee-sync.js';
 import { readShards, writeShards, shardOf, ALL_SHARDS } from '../services/product-shards.js';
 
 const numberOrNull = value => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
@@ -121,6 +122,8 @@ export async function saveCatalog(items, { mode = 'full', source = 'uniplus', al
     await writeShards(touched);
     invalidateProductCache();
     await touchCatalogProducts(writes);
+    // A Shopee fora do ar (ou o banco, aqui) não pode derrubar a sincronização do estoque.
+    await touchShopeeProducts(writes).catch(error => console.error('[shopee] estoque:', error.message));
   }
   return { received: items.length, written: docs.length, missing: missing.length, at, mode };
 }

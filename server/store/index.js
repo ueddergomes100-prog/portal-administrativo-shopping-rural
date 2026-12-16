@@ -20,6 +20,7 @@ export const C = {
   metrics: 'metrics',
   settings: 'settings',
   audit: 'audit',
+  secrets: 'secrets', // tokens da Shopee, cifrados; só o servidor lê (fechada em firebase/firestore.rules)
   pushTokens: 'pushTokens' // aparelhos com avisos ligados (server/services/push.js); só o servidor lê
 };
 

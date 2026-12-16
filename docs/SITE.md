@@ -16,7 +16,7 @@ UniPlus ──(estoque, preço-base, custo)──▶ PORTAL ──(catálogo /ap
                                                                     SERVIDOR DO SITE (a construir)
                                                                     checkout, gateway, frete, cupom,
                                                                     conta do cliente
-Shopee / Mercado Livre: anunciados à mão; o portal guarda preço, taxa e link.
+Shopee: o portal anuncia e atualiza (docs/INTEGRACOES.md). Mercado Livre: à mão; o portal guarda preço, taxa e link.
 ```
 
 ## Quem faz o quê
