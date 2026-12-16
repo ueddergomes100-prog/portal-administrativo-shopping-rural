@@ -46,6 +46,8 @@ Quem usa são pessoas mais velhas, pouco acostumadas com tecnologia. Toda tela n
 - **Etapas empilhadas** (`.board` vira lista vertical); a etapa que espera pela pessoa vem primeiro
   (`.is-yours`, selo "Precisa de você"); etapas vazias ocupam uma linha só. Em Anúncios, um passo a
   passo numerado (`.how`) explica o caminho — numerado porque é uma sequência de verdade.
+- **Anúncios**: abas por lugar de venda em cima, situação (Pendentes, Publicados) em chips embaixo. Pausados e
+  Guardados só aparecem quando têm algum. No celular as abas viram duas colunas, nenhuma escondida.
 - **Ajustes** (`views/settings-hub.js`) reúne o que se mexe pouco, em cartões grandes (`.hub`).
 - **Letra maior**: botão no menu e em Ajustes; liga `html.big-text` (zoom 1,15) e fica guardado no
   aparelho (`localStorage`, chave `sr-letra-grande`).

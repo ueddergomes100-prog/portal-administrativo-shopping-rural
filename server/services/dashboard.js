@@ -6,7 +6,7 @@ import { getChannels, getWorkflow } from './settings.js';
 import { linkedShopId } from '../integrations/shopee.js';
 import { waitsForSheet } from './shopee-sheet.js';
 import { TASK_ROLES } from './promotion-channels.js';
-import { canApprove, promotionPhase, todayInSaoPaulo, QUEUE_STAGES, isPreparer } from '../../public/shared/domain.js';
+import { canApprove, promotionPhase, todayInSaoPaulo, QUEUE_STAGES, isPreparer, isOnSale } from '../../public/shared/domain.js';
 
 // AAAA-MM-DD -> DD/MM/AAAA para textos prontos da lista "Sua vez".
 const br = iso => (iso ? iso.split('-').reverse().join('/') : '—');
@@ -20,7 +20,9 @@ export async function dashboard(user) {
   const today = todayInSaoPaulo();
   const approver = canApprove(user);
 
-  const pipeline = Object.keys(QUEUE_STAGES).map(stage => ({ stage, count: queue.filter(i => i.stage === stage).length }));
+  // O mesmo critério da tela Anúncios: à venda em algum lugar já conta como "À venda".
+  const stageShown = i => (isOnSale(i) ? 'published' : i.stage);
+  const pipeline = Object.keys(QUEUE_STAGES).map(stage => ({ stage, count: queue.filter(i => stageShown(i) === stage).length }));
   // Cada pendência é uma frase simples + o nome do botão que resolve (action).
   const todo = [];
   const push = (kind, id, title, detail, route, action) => todo.push({ kind, id, title, detail, route, action });
@@ -101,8 +103,8 @@ export async function dashboard(user) {
     todo: todo.slice(0, 30),
     counts: {
       products: productCount,
-      queueOpen: queue.filter(i => !['published', 'archived'].includes(i.stage)).length,
-      published: queue.filter(i => i.stage === 'published').length,
+      queueOpen: queue.filter(i => !['published', 'archived'].includes(stageShown(i))).length,
+      published: queue.filter(i => stageShown(i) === 'published').length,
       campaignsRunning: campaigns.filter(c => c.status === 'running').length,
       promotionsLive: promotions.filter(p => promotionPhase(p, today)?.key === 'active').length,
       artsOpen: arts.filter(a => !['published'].includes(a.status)).length,

@@ -21,6 +21,7 @@ const { setPushSender } = await import('../server/services/push.js');
 const { selectProduct, updateContent, transitionQueue, updatePricing, listQueue, getQueueItem, recordListing } = await import('../server/services/queue.js');
 const { sheetScreen, downloadSheet, confirmSheet, saveSheetBoxes, sheetPhoto, validGtin, alertsOf } = await import('../server/services/shopee-sheet.js');
 const { dashboard } = await import('../server/services/dashboard.js');
+const { isOnSale } = await import('../public/shared/domain.js');
 const { buildSheet } = await import('../server/integrations/shopee-sheet.js');
 setPushSender(async tokens => tokens.map(() => null));
 
@@ -141,6 +142,13 @@ test('"Já subi": fica à venda; se o preço mudou depois da planilha, pede para
   assert.deepEqual((await sheetScreen(site)).items.map(i => i.sku).sort(), ['novo', 'zerado']);
   // Atualizou lá sem ter o link: confirma mesmo assim.
   assert.equal((await recordListing(site, ids.caixa, 'shopee', {})).listings.shopee.needsUpdate, undefined);
+});
+
+test('publicou num lugar: sai dos pendentes de lá e conta como à venda', () => {
+  const item = { stage: 'approved', channels: [{ id: 'site' }, { id: 'shopee' }], listings: { site: { status: 'done' }, shopee: { status: 'idle' } } };
+  assert.deepEqual([isOnSale(item), isOnSale(item, 'site'), isOnSale(item, 'shopee'), isOnSale(item, 'mercadolivre')], [true, true, false, false]);
+  assert.equal(isOnSale({ ...item, stage: 'preparing' }), false); // voltou para correção: ainda pede trabalho
+  assert.equal(isOnSale({ ...item, stage: 'blocked' }, 'site'), false);
 });
 
 test('avisos: pacote acima do limite, remédio ou veneno e foto repetida', () => {

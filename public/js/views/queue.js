@@ -5,13 +5,14 @@ import {
   esc, icon, tag, money, num, date, dateTime, relative, pageHead, empty, notice, button, field,
   openDrawer, openModal, closeTopLayer, closeLayers, toast, confirmDialog, statusTag
 } from '../ui.js';
-import { QUEUE_STAGES, QUEUE_FLOW, PRIORITIES, LISTING_STATUS, DEFAULT_SITE_CATEGORIES, SITE_PETS, SITE_UNITS, SITE_TAGS, canApprove } from '../../shared/domain.js';
+import { QUEUE_STAGES, QUEUE_FLOW, PRIORITIES, LISTING_STATUS, DEFAULT_SITE_CATEGORIES, SITE_PETS, SITE_UNITS, SITE_TAGS, canApprove, isOnSale } from '../../shared/domain.js';
 import { pricingEditor, pricingSummary, readPricing, pricingInputs, pricingChanges } from './pricing.js';
 import { shopeeListingCard, canBulkShopee, shopeeActions, shopeeInputs, shopeeForms } from './queue-shopee.js';
 import { uploadFile } from '../upload.js';
 import { prepareProductPhoto, photoFile, canUndoCut, rememberOriginal, originalOf, forgetOriginal } from '../photo-studio.js';
 
-const TABS = [['flow', 'Em andamento'], ['blocked', 'Pausados'], ['archived', 'Guardados']];
+const STATUS = [['todo', 'Pendentes'], ['done', 'Publicados'], ['blocked', 'Pausados'], ['archived', 'Guardados']];
+const PLACES = ['shopee', 'mercadolivre', 'site']; // ordem das abas; lugar novo entra no fim
 
 const inProgressLabel = n => (n === 1 ? '1 produto a caminho da venda' : `${num(n)} produtos a caminho da venda`);
 const listingsOf = item => (item.channels || []).map(c => ({ channel: c, listing: item.listings?.[c.id] || { status: 'idle' } }));
@@ -41,15 +42,15 @@ function agentTag(item) {
 }
 
 // `pick`: no modo "Marcar vários", o conjunto dos marcados (o cartão vira caixinha em vez de abrir).
-function card(item, pick = null) {
+function card(item, pick = null, channel = '') {
   const urgent = ['Alta', 'Urgente'].includes(item.priority);
   const failed = listingsOf(item).some(l => l.listing.status === 'failed');
-  const first = item.channels?.[0];
+  const first = item.channels?.find(c => c.id === channel) || item.channels?.[0]; // na aba de um lugar, o preço de lá
   const open = pick
     ? `<li><label class="q-card q-pick${pick.has(item.id) ? ' is-picked' : ''}${failed ? ' has-error' : ''}"><input type="checkbox" class="q-check" data-change="pick" value="${esc(item.id)}"${pick.has(item.id) ? ' checked' : ''} aria-label="Marcar ${esc(item.productSnapshot.name)}">`
     : `<li><button class="q-card${failed ? ' has-error' : ''}" data-action="open" data-id="${esc(item.id)}">`;
   return `${open}
-    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${item.listings?.shopee?.syncError || item.listings?.shopee?.contentError ? tag('Problema na Shopee', 'danger') : ''}${agentTag(item)}</span>
+    <span class="q-card-top">${urgent ? tag(item.priority, item.priority === 'Urgente' ? 'danger' : 'warn') : ''}${failed ? tag('Não deu certo', 'danger') : ''}${item.listings?.shopee?.syncError || item.listings?.shopee?.contentError ? tag('Problema na Shopee', 'danger') : ''}${listingsOf(item).some(l => l.listing.needsUpdate) ? tag('O preço mudou', 'warn') : ''}${agentTag(item)}</span>
     <strong class="q-title">${esc(item.productSnapshot.name)}</strong>
     ${first ? `<span class="q-price"><span class="mono">${money(first.price)}</span>${first.promoPrice ? `<span class="q-promo mono">na promoção ${money(first.promoPrice)}</span>` : ''}</span>` : ''}
     <span class="q-channels" aria-label="Onde vai vender">${listingsOf(item).map(({ channel, listing }) => `<span class="q-chan${listing.status === 'done' ? ' is-done' : ''}">${listing.status === 'done' ? icon('check') : ''}${esc(channel.name)}</span>`).join('')}</span>
@@ -58,23 +59,62 @@ function card(item, pick = null) {
   ${pick ? '</label>' : '</button>'}</li>`;
 }
 
-// Filtro por lugar de venda (Site próprio, Shopee, Mercado Livre…); com "só os que faltam", tira os
-// que já estão à venda naquele lugar.
-function filterItems(items, state) {
-  if (!state.channel) return items;
-  return items.filter(i => (i.channels || []).some(c => c.id === state.channel) && (!state.pendingOnly || i.listings?.[state.channel]?.status !== 'done'));
+// Abas por lugar de venda (Todos, Shopee, Mercado Livre, Site) e, dentro de cada uma, a situação:
+// o que ainda falta pôr à venda ali fica em Pendentes; publicou naquele lugar, vai para Publicados.
+const inPlace = (item, channel) => !channel || (item.channels || []).some(c => c.id === channel);
+function inStatus(item, { status, channel }) {
+  if (status === 'blocked' || status === 'archived') return item.stage === status;
+  if (!QUEUE_FLOW.includes(item.stage)) return false;
+  return isOnSale(item, channel) === (status === 'done');
 }
-function inTab(item, tab) { return tab === 'flow' ? QUEUE_FLOW.includes(item.stage) : item.stage === tab; }
-function filterBar(allItems, state) {
-  const channels = [...new Map(allItems.flatMap(i => i.channels || []).map(c => [c.id, c.name])).entries()];
-  if (state.channel && !channels.some(([id]) => id === state.channel)) { state.channel = ''; state.pendingOnly = false; }
-  if (channels.length < 2) return '';
-  const here = allItems.filter(i => inTab(i, state.tab));
-  const count = id => (id ? here.filter(i => (i.channels || []).some(c => c.id === id)).length : here.length);
-  const options = [['', 'Todos'], ...channels];
-  return `<div class="q-filters" role="group" aria-label="Mostrar só os de um lugar de venda">
-    <div class="chips">${options.map(([id, name]) => `<label class="chip"><input type="radio" name="qChannel" value="${esc(id)}" data-change="q-channel"${(state.channel || '') === id ? ' checked' : ''}><span>${esc(name)}<b class="chip-n mono">${num(count(id))}</b></span></label>`).join('')}</div>
-    ${state.channel ? `<label class="check q-pending"><input type="checkbox" data-change="q-pending"${state.pendingOnly ? ' checked' : ''}><span>Só os que ainda faltam colocar à venda lá</span></label>` : ''}
+const visible = (items, state) => items.filter(i => inPlace(i, state.channel) && inStatus(i, state));
+const placesOf = items => {
+  const all = [...new Map(items.flatMap(i => i.channels || []).map(c => [c.id, c.name])).entries()];
+  const rank = id => (PLACES.includes(id) ? PLACES.indexOf(id) : PLACES.length);
+  return all.sort(([a], [b]) => rank(a) - rank(b));
+};
+
+// Anúncio no ar que precisa de atenção (preço mudou, a Shopee recusou a mudança).
+const outdated = (item, channel) => (item.channels || []).some(c => (!channel || c.id === channel) && ['needsUpdate', 'syncError', 'contentError'].some(key => item.listings?.[c.id]?.[key]));
+
+// Blocos da tela: em Pendentes, por etapa (a que espera por você vem primeiro); em Publicados, o que
+// ainda pede alguma coisa vem antes do que já está resolvido.
+function groupsOf(allItems, state, user) {
+  const items = visible(allItems, state);
+  const prepares = allItems.some(i => i.can?.publish || i.can?.editContent) || user.role === 'site';
+  if (state.status === 'todo') {
+    const yours = yourStages(user);
+    const stages = QUEUE_FLOW.filter(s => s !== 'published');
+    return [...stages.filter(s => yours.includes(s)), ...stages.filter(s => !yours.includes(s))].map(stage => {
+      const list = items.filter(i => i.stage === stage || (stage === 'approved' && i.stage === 'published'));
+      return { key: stage, title: QUEUE_STAGES[stage].label, hint: QUEUE_STAGES[stage].hint, tone: QUEUE_STAGES[stage].tone, mine: yours.includes(stage) && list.length > 0, list };
+    });
+  }
+  if (state.status === 'done') {
+    const fix = items.filter(i => outdated(i, state.channel));
+    const rest = items.filter(i => !fix.includes(i));
+    const partial = state.channel ? [] : rest.filter(i => listingsOf(i).some(l => l.listing.status !== 'done'));
+    return [
+      { key: 'fix', title: 'Falta atualizar o anúncio', hint: 'O preço mudou ou deu algum problema. Abra e atualize.', tone: 'warn', mine: prepares, list: fix },
+      { key: 'partial', title: 'À venda, mas falta em outro lugar', hint: 'O que falta aparece como pendente na aba daquele lugar.', tone: 'info', list: partial },
+      { key: 'sale', title: 'À venda', hint: state.channel ? 'Já está à venda aqui.' : 'Já está à venda em todos os lugares escolhidos.', tone: 'done', list: rest.filter(i => !partial.includes(i)) }
+    ].filter(g => g.list.length);
+  }
+  return items.length ? [{ key: state.status, title: QUEUE_STAGES[state.status].label, hint: QUEUE_STAGES[state.status].hint, tone: QUEUE_STAGES[state.status].tone, list: items }] : [];
+}
+
+function placeTabs(allItems, state) {
+  const places = placesOf(allItems);
+  if (state.channel && !places.some(([id]) => id === state.channel)) state.channel = '';
+  const count = channel => visible(allItems, { status: state.status, channel }).length;
+  const tabs = places.length < 2 ? '' : `<div class="tabs q-places" role="tablist" aria-label="Lugar de venda">${[['', 'Todos'], ...places].map(([id, name]) => {
+    const on = state.channel === id;
+    return `<button role="tab" class="tab${on ? ' is-active' : ''}" aria-selected="${on}" data-action="q-place" data-place="${esc(id)}">${esc(name)} <span class="mono">${num(count(id))}</span></button>`;
+  }).join('')}</div>`;
+  const status = STATUS.map(([key, label]) => [key, label, visible(allItems, { status: key, channel: state.channel }).length])
+    .filter(([key, , n]) => ['todo', 'done'].includes(key) || n || state.status === key);
+  return `${tabs}<div class="q-filters" role="group" aria-label="Situação">
+    <div class="chips">${status.map(([key, label, n]) => `<label class="chip"><input type="radio" name="qStatus" value="${key}" data-change="q-status"${state.status === key ? ' checked' : ''}><span>${label}<b class="chip-n mono">${num(n)}</b></span></label>`).join('')}</div>
   </div>`;
 }
 
@@ -106,32 +146,32 @@ const view = {
   icon: 'queue',
 
   async load({ route, state }) {
-    if (route.query?.etapa) {
-      state.focus = route.query.etapa;
-      state.tab = ['blocked', 'archived'].includes(route.query.etapa) ? route.query.etapa : 'flow';
+    // Só quando o link muda: a tela se atualiza sozinha e não pode tirar a pessoa da aba em que ela está.
+    if (route.query?.etapa !== state.etapa) {
+      state.etapa = route.query?.etapa;
+      if (state.etapa) {
+        state.channel = '';
+        state.focus = state.etapa;
+        state.status = { published: 'done', blocked: 'blocked', archived: 'archived' }[state.etapa] || 'todo';
+      }
     }
-    state.tab ??= 'flow';
+    state.status ??= 'todo';
+    state.channel ??= '';
     // Versão leve (só o que os cartões usam): a ficha busca o anúncio inteiro ao abrir.
     return get('/queue', { lite: 1 });
   },
 
   render({ user, state, data }) {
     const allItems = data.items;
-    const filters = filterBar(allItems, state);
-    const items = filterItems(allItems, state);
-    const count = stage => items.filter(i => i.stage === stage).length;
+    const tabs = placeTabs(allItems, state);
+    const groups = groupsOf(allItems, state, user);
+    const placeName = placesOf(allItems).find(([id]) => id === state.channel)?.[1] || '';
     const lead = {
       owner: 'Aqui estão os produtos que você escolheu para vender na internet. Nada vai para a venda sem a sua aprovação.',
       manager: 'Acompanhe os produtos que estão sendo preparados para vender na internet.',
       site: 'Prepare as fotos e o texto, mande para aprovação e, depois de aprovado, coloque à venda.',
       marketing: 'Veja quais produtos vão entrar à venda, para planejar as artes.'
     }[user.role];
-    const yours = yourStages(user);
-    const tabs = `<div class="tabs" role="tablist">${TABS.map(([key, label]) => {
-      const n = key === 'flow' ? items.filter(i => QUEUE_FLOW.includes(i.stage)).length : count(key);
-      return `<button role="tab" class="tab${state.tab === key ? ' is-active' : ''}" aria-selected="${state.tab === key}" data-action="tab" data-tab="${key}">${label} <span class="mono">${num(n)}</span></button>`;
-    }).join('')}</div>`;
-
     // "Marcar vários": aparece para quem pode mandar ao agente ou trocar variação.
     const bulkCan = {
       variations: allItems.some(i => i.can?.changeSellAs),
@@ -147,44 +187,37 @@ const view = {
     const bulkToggle = canBulk ? `<div class="pick-toggle">${button(state.picking ? 'Parar de marcar' : 'Marcar vários', { action: 'pick-toggle', icon: state.picking ? 'close' : 'check', variant: state.picking ? 'ghost small' : 'small' })}${state.picking ? '<span class="hint">Toque nos anúncios para marcar. Depois use os botões da barra de baixo.</span>' : ''}</div>` : '';
 
     let content;
-    if (allItems.length && !items.length) {
-      content = `<section class="panel">${empty({ title: 'Nenhum anúncio neste filtro', text: 'Toque em “Todos” para ver tudo.', ic: 'queue' })}</section>`;
-    } else if (!items.length) {
+    if (!allItems.length) {
       content = `<section class="panel">${empty({
         title: 'Nenhum produto escolhido ainda',
         text: user.role === 'owner' ? 'Em Produtos, toque em “Colocar à venda” e escolha onde vender.' : 'Quando o dono escolher produtos para vender, eles aparecem aqui.',
         action: user.role === 'owner' ? `<a class="btn primary" href="#/produtos">${icon('box')}<span>Escolher produtos</span></a>` : '',
         ic: 'queue'
       })}</section>`;
-    } else if (state.tab === 'flow') {
-      // A etapa que espera por você vem primeiro; as outras seguem a ordem do caminho.
-      const order = [...QUEUE_FLOW.filter(s => yours.includes(s)), ...QUEUE_FLOW.filter(s => !yours.includes(s))];
-      content = `<div class="board" aria-label="Produtos por etapa">${order.map(stage => {
-        const list = items.filter(i => i.stage === stage);
-        const s = QUEUE_STAGES[stage];
-        const mine = yours.includes(stage) && list.length;
-        return `<section class="board-col${state.focus === stage ? ' is-focus' : ''}${mine ? ' is-yours' : ''}${list.length ? '' : ' is-empty'}" aria-labelledby="col-${stage}">
-          <header class="board-head tone-${s.tone}">
-            <h2 id="col-${stage}">${esc(s.label)} <span class="board-count">${num(list.length)}</span></h2>
-            ${mine ? '<span class="yours-pill">Precisa de você</span>' : ''}
-            ${pick && list.length ? button(list.every(i => pick.has(i.id)) ? 'Desmarcar todos' : 'Marcar todos', { action: 'pick-stage', variant: 'ghost small', data: { stage } }) : ''}
-            <p class="board-hint">${esc(s.hint)}</p>
-          </header>
-          ${list.length ? `<ul class="board-list">${list.map(i => card(i, pick)).join('')}</ul>` : ''}
-        </section>`;
-      }).join('')}</div>`;
+    } else if (!groups.some(g => g.list.length)) {
+      content = `<section class="panel">${empty({
+        title: { todo: `Nada pendente${placeName ? `: ${esc(placeName)}` : ''}`, done: `Nada à venda ainda${placeName ? `: ${esc(placeName)}` : ''}`, blocked: 'Nenhum produto pausado', archived: 'Nenhum produto guardado' }[state.status],
+        text: state.status === 'todo' ? 'O que já está à venda fica em “Publicados”.' : state.status === 'done' ? 'Assim que um produto for colocado à venda, ele aparece aqui.' : '',
+        ic: state.status === 'todo' ? 'check' : 'queue'
+      })}</section>`;
     } else {
-      const list = items.filter(i => i.stage === state.tab);
-      content = list.length ? `<section class="panel flush"><ul class="board-list as-rows">${list.map(i => card(i, pick)).join('')}</ul></section>`
-        : `<section class="panel">${empty({ title: state.tab === 'blocked' ? 'Nenhum produto pausado' : 'Nenhum produto guardado', ic: 'archive' })}</section>`;
+      content = `<div class="board" aria-label="Anúncios">${groups.map(g => `<section class="board-col${state.focus === g.key ? ' is-focus' : ''}${g.mine ? ' is-yours' : ''}${g.list.length ? '' : ' is-empty'}" aria-labelledby="col-${g.key}">
+          <header class="board-head tone-${g.tone}">
+            <h2 id="col-${g.key}">${esc(g.title)} <span class="board-count">${num(g.list.length)}</span></h2>
+            ${g.mine ? '<span class="yours-pill">Precisa de você</span>' : ''}
+            ${pick && g.list.length ? button(g.list.every(i => pick.has(i.id)) ? 'Desmarcar todos' : 'Marcar todos', { action: 'pick-stage', variant: 'ghost small', data: { stage: g.key } }) : ''}
+            <p class="board-hint">${esc(g.hint)}</p>
+          </header>
+          ${g.list.length ? `<ul class="board-list">${g.list.map(i => card(i, pick, state.channel)).join('')}</ul>` : ''}
+        </section>`).join('')}</div>`;
     }
     const how = `<ol class="how" aria-label="Como funciona">${HOW.map(([title, text]) => `<li><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ol>`;
     // Shopee sem a loja ligada: atalho para a planilha, com quantos já dá para baixar.
     const sheet = allItems.filter(i => i.can?.sheet);
     const sheetReady = sheet.filter(i => ['approved', 'published'].includes(i.stage) && !i.listings?.shopee?.sheetAt).length;
     const actions = sheet.length ? `<a class="btn" href="#/planilha-shopee">${icon('download')}<span>Planilha da Shopee${sheetReady ? ` (${num(sheetReady)})` : ''}</span></a>` : '';
-    return `${pageHead({ eyebrow: inProgressLabel(items.filter(i => !['published', 'archived'].includes(i.stage)).length), title: 'Anúncios', lead, actions })}
-      ${how}${tabs}${filters}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
+    return `${pageHead({ eyebrow: inProgressLabel(visible(allItems, { status: 'todo', channel: '' }).length), title: 'Anúncios', lead, actions })}
+      ${how}${tabs}${bulkToggle}${content}${pick ? pickBar(pick.size, bulkCan) : ''}`;
   },
 
   async open(ctx, id) {
@@ -224,13 +257,9 @@ const view = {
       el.value = '';
       await addPhotos(files, rowPhotos(el.closest('.rev-row')));
     },
-    'q-channel'(ctx, el) {
-      ctx.state.channel = el.value;
-      ctx.state.pendingOnly = false;
-      ctx.rerender();
-    },
-    'q-pending'(ctx, el) {
-      ctx.state.pendingOnly = el.checked;
+    'q-status'(ctx, el) {
+      ctx.state.status = el.value;
+      ctx.state.focus = null;
       ctx.rerender();
     },
     'rev-pick'(ctx, el) {
@@ -265,7 +294,7 @@ const view = {
 
   actions: {
     ...shopeeActions({ afterChange, stopPicking }),
-    tab(ctx, el) { ctx.state.tab = el.dataset.tab; ctx.state.focus = null; ctx.rerender(); },
+    'q-place'(ctx, el) { ctx.state.channel = el.dataset.place; ctx.state.focus = null; ctx.rerender(); },
 
     'pick-toggle'(ctx) {
       const on = !ctx.state.picking;
@@ -274,7 +303,7 @@ const view = {
       ctx.rerender();
     },
     'pick-stage'(ctx, el) {
-      const ids = filterItems(ctx.data.items, ctx.state).filter(i => i.stage === el.dataset.stage).map(i => i.id);
+      const ids = (groupsOf(ctx.data.items, ctx.state, ctx.user).find(g => g.key === el.dataset.stage)?.list || []).map(i => i.id);
       const all = ids.every(id => ctx.state.picked.has(id));
       ids.forEach(id => (all ? ctx.state.picked.delete(id) : ctx.state.picked.add(id)));
       ctx.rerender();
@@ -633,7 +662,7 @@ const view = {
       closeTopLayer();
       if (form.dataset.channel === 'shopee' && item.can.shopee) {
         toast(saved.listings.shopee.auto ? 'Anúncio salvo. O portal passa a cuidar do preço e do estoque.' : 'Anúncio salvo, mas continua à mão: não achei o número dele no link, ou ele tem variações.', saved.listings.shopee.auto ? undefined : 'warn');
-      } else toast('Anúncio salvo.');
+      } else toast('Anúncio salvo. Ele fica em “Publicados”.');
       await afterChange(ctx, item.id);
     },
     async content(ctx, data) {

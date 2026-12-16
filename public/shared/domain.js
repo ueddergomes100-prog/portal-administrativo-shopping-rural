@@ -24,11 +24,15 @@ export const QUEUE_STAGES = {
   preparing: { label: 'Preparando', hint: 'Fotos e texto do anúncio estão sendo feitos.', tone: 'info' },
   review: { label: 'Esperando aprovação', hint: 'Fotos e texto prontos. Falta o dono ou o gerente aprovar.', tone: 'warn' },
   approved: { label: 'Aprovado', hint: 'Pode ser colocado à venda no site, na Shopee e no Mercado Livre.', tone: 'ok' },
-  published: { label: 'À venda', hint: 'Já está à venda em todos os lugares escolhidos.', tone: 'done' },
+  published: { label: 'À venda', hint: 'Já está à venda na internet.', tone: 'done' },
   blocked: { label: 'Pausado', hint: 'Parado por decisão do dono ou do gerente.', tone: 'danger' },
   archived: { label: 'Guardado', hint: 'Saiu do dia a dia, mas continua registrado.', tone: 'muted' }
 };
 export const QUEUE_FLOW = ['selected', 'preparing', 'review', 'approved', 'published'];
+// Já está à venda naquele lugar (ou em algum, sem `channelId`)? Sai dos pendentes e vai para Publicados.
+// Anúncio que voltou para correção continua pendente, mesmo estando no ar.
+export const isOnSale = (item, channelId = '') => ['approved', 'published'].includes(item.stage)
+  && (item.channels || []).some(c => (!channelId || c.id === channelId) && item.listings?.[c.id]?.status === 'done');
 
 // Quem prepara o anúncio (texto, fotos) e coloca à venda depende de como a loja divide o trabalho
 // (Ajustes → Equipe, caixinha "Cada um faz a sua parte", documento `settings/workflow` = { split }):

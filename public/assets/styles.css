@@ -1407,8 +1407,11 @@ details.camp[open] > summary h2::before { transform: rotate(90deg); }
 .q-filters .chip span { gap: 8px; font-weight: 600; }
 .chip-n { display: inline-grid; place-items: center; min-width: 26px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--neutral-bg, #eef0ea); font-size: 13px; font-weight: 700; }
 .chip input:checked + span .chip-n { background: rgb(255 255 255 / .22); color: #fff; }
-.q-pending { font-size: 15px; }
+.q-places .tab { font-size: 18px; min-height: 52px; }
+.q-places .tab .mono { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--neutral-bg); font-size: 14px; }
 @media (max-width: 640px) {
+  .q-places { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+  .q-places .tab { padding: 10px 6px; font-size: 17px; }
   .q-filters .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
   .q-filters .chip { flex: none; }
 }

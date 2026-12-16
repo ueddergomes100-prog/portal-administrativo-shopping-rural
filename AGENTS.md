@@ -190,6 +190,9 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
 - **Venda multicanal**: pop-up "Colocar à venda" com preço por canal, taxa, líquido e lucro calculados
   na hora; tabela de taxas editável pelo dono com simulador.
 - Anúncios (fila de publicação): Escolhido → Preparando → Esperando aprovação → Aprovado → **À venda**.
+  A tela tem abas por lugar (Todos, Shopee, Mercado Livre, Site próprio) e, em cada uma, **Pendentes** e
+  **Publicados** (`isOnSale` em `domain.js`): publicou naquele lugar, sai dos pendentes dele. Em Todos, estar à
+  venda em um lugar já conta como publicado; o que falta aparece em "À venda, mas falta em outro lugar".
   **Aprovar já coloca no site** (`publishWhenApproved` em `queue.js`, quando os dados do site estão completos).
   **Agente de IA** (`server/services/listing-agent.js`, liga com `ANTHROPIC_API_KEY`): quando o dono manda
   preparar, pesquisa o produto na internet, tira as fotos das páginas, preenche só o que está em branco e
