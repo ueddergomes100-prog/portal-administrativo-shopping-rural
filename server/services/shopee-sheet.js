@@ -198,19 +198,21 @@ export async function saveSheetBoxes(user, input) {
   if (!rows.length) throw badRequest('Preencha o peso e as medidas de pelo menos um produto.');
   const results = [];
   await withDeferredCatalog(async () => {
-    for (const row of rows) {
+    const saveRow = async row => {
       const id = String(row?.id ?? '');
       let name = 'Produto';
       try {
         const { store, item } = await loadForListing(user, id, 'shopee');
         name = nameOf(item);
         const saved = await saveBox(store, user, item, row.box);
-        const missing = missingBox(saved);
-        results.push({ id, name, ok: true, missing });
+        return { id, name, ok: true, missing: missingBox(saved) };
       } catch (error) {
-        results.push({ id, name, ok: false, error: error.message });
+        return { id, name, ok: false, error: error.message };
       }
-    }
+    };
+    // Cada anúncio é um registro separado: de 10 em 10 ao mesmo tempo, para não fazer a pessoa esperar.
+    const unique = [...new Map(rows.map(r => [String(r?.id ?? ''), r])).values()];
+    for (let at = 0; at < unique.length; at += 10) results.push(...await Promise.all(unique.slice(at, at + 10).map(saveRow)));
   });
   return { results };
 }

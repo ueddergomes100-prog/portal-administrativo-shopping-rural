@@ -43,6 +43,15 @@ function pickSection(ctx, { group, title, hint, actions }) {
 }
 
 const boxValue = (state, i, key) => state.box[i.id]?.[key] ?? i.box[key] ?? '';
+const boxChanged = (state, i) => BOX.some(([key]) => String(boxValue(state, i, key)) !== String(i.box[key] ?? ''));
+// Barra presa na tela: mexe em quantos quiser e salva tudo de uma vez.
+function saveBar(ctx) {
+  const list = toMeasure(ctx);
+  const changed = list.filter(i => boxChanged(ctx.state, i)).length;
+  return `<span role="status">${changed ? `Você mudou <strong>${products(changed)}</strong>` : 'Mude o que precisar e salve tudo de uma vez'}</span>
+    ${changed && changed < list.length ? button(`Salvar só os que mudei (${num(changed)})`, { action: 'sheet-boxes', variant: 'ghost', data: { only: 'changed' } }) : ''}
+    ${button(`Salvar todos (${num(list.length)})`, { action: 'sheet-boxes', icon: 'check', variant: 'primary' })}`;
+}
 
 const view = {
   id: 'planilha-shopee',
@@ -86,9 +95,8 @@ const view = {
         <ul class="sheet-list">${box.map(i => `<li class="sheet-box" data-box="${esc(i.id)}">
           <div class="sheet-box-name">${thumb(i)}<span class="sheet-text"><strong>${esc(i.name)}</strong>${i.boxEstimated ? tag('Estimado pela IA: confira', 'warn') : ''}</span></div>
           <div class="box-grid">${BOX.map(([key, label, step]) => `<div class="field"><label for="b-${esc(i.id)}-${key}">${label}</label><input id="b-${esc(i.id)}-${key}" type="number" inputmode="decimal" min="0" step="${step}" data-input="sheetBox" data-k="${key}" value="${esc(boxValue(state, i, key))}"${can ? '' : ' disabled'}></div>`).join('')}</div>
-          ${can && box.length > 1 ? button('Salvar só este', { action: 'sheet-boxes', variant: 'ghost small', data: { id: i.id } }) : ''}
         </li>`).join('')}</ul>
-        ${can ? `<div class="sheet-actions">${button('Conferi todos: salvar', { action: 'sheet-boxes', icon: 'check', variant: 'primary' })}</div>` : ''}
+        ${can ? `<div class="send-bar" data-box-bar>${saveBar(ctx)}</div>` : ''}
       </section>` : ''}
       ${fix.length ? `<section class="panel" aria-labelledby="sheet-fix">
         <div class="sheet-head"><h2 id="sheet-fix">Falta corrigir <span class="board-count">${num(fix.length)}</span></h2></div>
@@ -127,6 +135,8 @@ const view = {
     sheetBox(ctx, el) {
       const id = el.closest('[data-box]').dataset.box;
       (ctx.state.box[id] ??= {})[el.dataset.k] = el.value;
+      const bar = document.querySelector('[data-box-bar]');
+      if (bar) bar.innerHTML = saveBar(ctx);
     }
   },
 
@@ -161,17 +171,19 @@ const view = {
       document.getElementById(`b-${el.dataset.id}-weightKg`)?.focus({ preventScroll: true });
     },
     async 'sheet-boxes'(ctx, el) {
-      // Só os que a pessoa preencheu por inteiro; o resto continua na tela.
-      const rows = toMeasure(ctx).filter(i => !el.dataset.id || i.id === el.dataset.id).map(i => ({ id: i.id, box: Object.fromEntries(BOX.map(([key]) => [key, boxValue(ctx.state, i, key)])) }));
+      // Os que faltam preencher continuam na tela.
+      const rows = toMeasure(ctx).filter(i => el.dataset.only !== 'changed' || boxChanged(ctx.state, i)).map(i => ({ id: i.id, box: Object.fromEntries(BOX.map(([key]) => [key, boxValue(ctx.state, i, key)])) }));
       const full = rows.filter(r => Object.values(r.box).every(v => Number(v) > 0));
-      if (!full.length) return toast(el.dataset.id ? 'Preencha os quatro campos deste produto.' : 'Preencha os quatro campos de pelo menos um produto.', 'warn');
-      el.disabled = true;
+      if (!full.length) return toast('Preencha os quatro campos de pelo menos um produto.', 'warn');
+      const left = rows.length - full.length;
+      document.querySelectorAll('[data-box-bar] button').forEach(b => { b.disabled = true; });
       try {
         const { results } = await post('/shopee/sheet/boxes', { items: full });
         const bad = results.filter(r => !r.ok);
+        const saved = results.length - bad.length;
         results.filter(r => r.ok).forEach(r => { delete ctx.state.box[r.id]; ctx.state.fixBox.delete(r.id); });
-        toast(bad.length ? `${bad[0].name}: ${bad[0].error}` : `Peso e medidas de ${products(results.length)} salvos.`, bad.length ? 'warn' : undefined);
-      } finally { el.disabled = false; }
+        toast(`Peso e medidas de ${products(saved)} salvos.${left ? ` Em ${products(left)} ainda falta preencher.` : ''}${bad.length ? ` Não salvou ${bad[0].name}: ${bad[0].error}` : ''}`, bad.length || left ? 'warn' : undefined);
+      } finally { document.querySelectorAll('[data-box-bar] button').forEach(b => { b.disabled = false; }); }
       await ctx.refresh();
     },
     async 'sheet-done'(ctx, el) {

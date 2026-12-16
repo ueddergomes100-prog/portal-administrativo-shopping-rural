@@ -93,6 +93,13 @@ test('peso e medidas estimados pela IA: só ficam prontos depois que alguém con
   assert.equal((await store.get(C.queue, ids.caixa)).agent.dimsCheckedBy, site.name);
 });
 
+test('salvar todos: vários de uma vez, e o que der errado não derruba os outros', async () => {
+  const box = { weightKg: 15, heightCm: 60.2, widthCm: 40, lengthCm: 12 };
+  const { results } = await saveSheetBoxes(site, { items: [{ id: ids.pronto, box }, { id: 'nao-existe', box }, { id: ids.caixa, box: { ...box, heightCm: 50 } }] });
+  assert.deepEqual(results.map(r => r.ok), [true, false, true]);
+  assert.equal((await getStore().get(C.queue, ids.caixa)).content.heightCm, 50);
+});
+
 test('a planilha sai no modelo oficial, com cada dado na coluna certa', async () => {
   const out = await downloadSheet(site, { ids: [ids.pronto, ids.caixa, ids.zerado, ids.novo] }, { origin });
   assert.equal(out.count, 2);
