@@ -126,6 +126,12 @@ export const config = {
     raceWaitMs: 1500
   },
 
+  // Clube (app de fidelidade): de onde o app chama a API. As duas primeiras são o próprio app no iPhone e no
+  // Android; CLUB_ALLOWED_ORIGINS acrescenta o endereço da versão que abre no navegador.
+  club: {
+    allowedOrigins: ['capacitor://localhost', 'https://localhost', ...env('CLUB_ALLOWED_ORIGINS').split(',').map(s => s.trim()).filter(Boolean)]
+  },
+
   // Indicadores sincronizados automaticamente a cada N horas (0 = só manual).
   metricsSyncHours: Number(process.env.METRICS_SYNC_HOURS ?? 6) || 0,
   // GA4: sem GOOGLE_SERVICE_ACCOUNT_JSON, usa a mesma conta de serviço do Firebase (é só dar a ela

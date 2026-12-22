@@ -262,6 +262,9 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
   ficha. iPhone só recebe com o portal na tela de início. Sair do portal desliga os avisos no aparelho.
   Falha no aviso nunca derruba a ação (fica no log). Novo aviso: use `notify()` no serviço do fluxo.
 
+- **Clube (fidelidade)**: `server/services/club.js`, app em `C:\Projetos\Clube Shopping Rural`. Desligado até o dono
+  salvar as regras. Leia `docs/CLUBE.md` antes de mexer: saldo só muda dentro de `store.transaction`.
+
 ## O que falta — ver `docs/ROADMAP.md` e `docs/INTEGRACOES.md`
 
 Ligar o site próprio (catálogo + pedidos + gateway, ver `docs/SITE.md`); conectar as contas reais

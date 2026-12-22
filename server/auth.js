@@ -30,7 +30,7 @@ export function hashPassword(password) {
   return `scrypt:${salt}:${hash}`;
 }
 
-function verifyPassword(password, stored) {
+export function verifyPassword(password, stored) {
   const [kind, salt, hash] = String(stored || '').split(':');
   if (kind !== 'scrypt' || !salt || !hash) return false;
   const candidate = crypto.scryptSync(String(password), salt, 64);

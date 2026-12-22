@@ -1,5 +1,5 @@
 // Escolhe o armazenamento conforme DATA_BACKEND. Os serviços usam apenas esta interface:
-// get, list, create, set, update, remove, bulkSet, merge, count.
+// get, list, create, set, update, remove, bulkSet, merge, count, transaction.
 // Toda escrita avisa server/live.js, para as telas abertas se atualizarem sozinhas.
 import { config } from '../config.js';
 import { createJsonStore } from './json-store.js';
@@ -21,6 +21,10 @@ export const C = {
   settings: 'settings',
   audit: 'audit',
   secrets: 'secrets', // tokens da Shopee, cifrados; só o servidor lê (fechada em firebase/firestore.rules)
+  clubMembers: 'clubMembers', // sócios do clube (server/services/club.js); só o servidor lê
+  clubSessions: 'clubSessions', // aparelhos em que o sócio está conectado
+  clubSales: 'clubSales', // compras de sócios já contadas (impede contar duas vezes)
+  clubUses: 'clubUses', // vales e cashback usados no caixa
   pushTokens: 'pushTokens' // aparelhos com avisos ligados (server/services/push.js); só o servidor lê
 };
 
@@ -73,6 +77,21 @@ function withChangeMarks(raw) {
       const doc = await raw.merge(collection, id, data);
       markChanged(collection, id);
       return doc;
+    },
+    // Tudo ou nada: `fn` recebe { get, set, remove }. Leia tudo ANTES de gravar (regra do Firestore) e não
+    // faça nada além disso dentro dela: em disputa, o Firestore roda `fn` de novo.
+    async transaction(fn) {
+      let touched = [];
+      const result = await raw.transaction(t => {
+        touched = [];
+        return fn({
+          get: t.get,
+          set: (collection, id, data) => { touched.push([collection, id]); return t.set(collection, id, data); },
+          remove: (collection, id) => { touched.push([collection, id]); return t.remove(collection, id); }
+        });
+      });
+      for (const [collection, id] of touched) markChanged(collection, id);
+      return result;
     }
   };
 }

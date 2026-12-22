@@ -100,6 +100,15 @@ export function createFirestoreStore({ firebase }) {
       const db = await ready();
       const snap = await db.collection(collection).count().get();
       return snap.data().count;
+    },
+    async transaction(fn) {
+      const db = await ready();
+      const ref = (collection, id) => db.collection(collection).doc(String(id));
+      return db.runTransaction(t => fn({
+        get: async (collection, id) => toDoc(await t.get(ref(collection, id))),
+        set: (collection, id, data) => { t.set(ref(collection, id), { ...data, id: String(id) }); },
+        remove: (collection, id) => { t.delete(ref(collection, id)); }
+      }));
     }
   };
 }

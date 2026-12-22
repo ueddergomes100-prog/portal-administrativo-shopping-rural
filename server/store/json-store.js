@@ -9,6 +9,7 @@ export function createJsonStore({ dataDir }) {
   const file = path.join(dataDir, 'portal-db.json');
   let db = null;
   let writing = Promise.resolve();
+  let transacting = Promise.resolve();
 
   function load() {
     if (db) return db;
@@ -114,6 +115,24 @@ export function createJsonStore({ dataDir }) {
     },
     async count(collection) {
       return Object.keys(col(collection)).length;
+    },
+    // Uma por vez, e só grava se `fn` terminar sem erro.
+    transaction(fn) {
+      const run = transacting.then(async () => {
+        const writes = [];
+        const result = await fn({
+          get: async (collection, id) => copy(col(collection)[id]) || null,
+          set: (collection, id, data) => { writes.push([collection, id, { ...copy(data), id }]); },
+          remove: (collection, id) => { writes.push([collection, id, null]); }
+        });
+        for (const [collection, id, doc] of writes) {
+          if (doc) col(collection)[id] = doc; else delete col(collection)[id];
+        }
+        if (writes.length) await persist();
+        return result;
+      });
+      transacting = run.catch(() => {});
+      return run;
     }
   };
 }

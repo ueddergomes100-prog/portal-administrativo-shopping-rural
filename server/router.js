@@ -34,6 +34,10 @@ import { listMedia, mediaAvailable } from './media.js';
 import { saveUpload, storageDriver } from './files.js';
 import { withLive, flushLive } from './live.js';
 import { pushConfig, savePushToken, removePushToken, testPush } from './services/push.js';
+import {
+  clubConfig, getClubRules, updateClubRules, signup, login as clubLogin, logout as clubLogout, authenticateMember, memberView, limitByAddress,
+  updateProfile, changePassword, deleteAccount, redeem, receiveSales, findMember, useBalance, undoUse, resetMemberPassword
+} from './services/club.js';
 import { getStore, C } from './store/index.js';
 
 const ENTITY = '(campaigns|promotions|arts|leads)';
@@ -50,7 +54,7 @@ function originOf(req) {
 }
 
 // [método, padrão, handler, opções]. `:nome` vira parâmetro.
-// auth: 'user' (padrão) | 'public' | 'connector' | 'leads' (LEADS_WEBHOOK_TOKEN) | 'store' (STORE_API_TOKEN).
+// auth: 'member' = sócio do clube (app); 'user' (padrão) | 'public' | 'connector' | 'leads' (LEADS_WEBHOOK_TOKEN) | 'store' (STORE_API_TOKEN).
 const routes = [
   ['GET', '/api/health', () => ({ ok: true, backend: config.backend, time: new Date().toISOString() }), { auth: 'public' }],
   // Versão publicada: o app aberto no celular compara com a dele e se atualiza (ver app.js).
@@ -112,6 +116,27 @@ const routes = [
     await shopeeTick().catch(error => console.error('[shopee] batida:', error.message)); // a cada 10 min: pedidos e o que falhou
     return result;
   }, { auth: 'connector', bodyLimit: 4_000_000 }],
+
+  // Vendas com CPF lidas do UniPlus: viram pontos e cashback de quem é do clube (docs/CLUBE.md).
+  ['POST', '/api/connector/uniplus/sales', ({ body }) => receiveSales(body), { auth: 'connector', bodyLimit: 2_000_000 }],
+
+  // Clube (app de fidelidade). O sócio tem sessão própria, separada da equipe do portal.
+  ['GET', '/api/club/config', () => clubConfig(), { auth: 'public', cors: 'club' }],
+  ['POST', '/api/club/signup', ({ req, body }) => { limitByAddress(req, 'signup', 20); return signup(body); }, { auth: 'public', cors: 'club' }],
+  ['POST', '/api/club/login', ({ req, body }) => { limitByAddress(req, 'login', 60); return clubLogin(body); }, { auth: 'public', cors: 'club' }],
+  ['POST', '/api/club/logout', ({ req }) => clubLogout(req), { auth: 'member', cors: 'club' }],
+  ['GET', '/api/club/me', ({ user }) => ({ member: memberView(user) }), { auth: 'member', cors: 'club' }],
+  ['PATCH', '/api/club/me', ({ user, body }) => updateProfile(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/me/password', ({ user, body }) => changePassword(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/me/delete', ({ user, body }) => deleteAccount(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/redeem', ({ user, body }) => redeem(user, body), { auth: 'member', cors: 'club' }],
+  // Clube no portal: regras (dono) e balcão (dono e gerente).
+  ['GET', '/api/settings/club', async ({ user }) => { requireRole(user, ['owner', 'manager']); return { rules: await getClubRules() }; }],
+  ['PUT', '/api/settings/club', async ({ user, body }) => ({ rules: await updateClubRules(user, body) })],
+  ['POST', '/api/club/desk/find', ({ user, body }) => findMember(user, body)],
+  ['POST', '/api/club/desk/use', ({ user, body }) => useBalance(user, body)],
+  ['POST', '/api/club/desk/uses/:id/undo', ({ user, params }) => undoUse(user, params.id)],
+  ['POST', '/api/club/desk/members/:id/password', ({ user, params }) => resetMemberPassword(user, params.id)],
 
   // Fila de publicação
   ['GET', '/api/queue', async ({ user, query }) => ({ items: await listQueue(user, { stage: query.stage, lite: query.lite === '1' }) })],
@@ -265,7 +290,7 @@ const routes = [
 // Compila "/api/:entity(a|b)/:id" em regex com grupos nomeados.
 const compiled = routes.map(([method, pattern, handler, options = {}]) => {
   const source = pattern.replace(/:(\w+)(\([^)]+\))?/g, (_, name, group) => `(?<${name}>${group ? group.slice(1, -1) : '[^/]+'})`);
-  return { method, regex: new RegExp(`^${source}/?$`), handler, auth: options.auth || 'user', cors: !!options.cors, bodyLimit: options.bodyLimit, cache: options.cache };
+  return { method, regex: new RegExp(`^${source}/?$`), handler, auth: options.auth || 'user', cors: options.cors, bodyLimit: options.bodyLimit, cache: options.cache };
 });
 
 // Token de ferramentas externas: cabeçalho Authorization: Bearer <token> (ou ?token=<token> para leads).
@@ -279,8 +304,13 @@ function checkToken(req, query, expected, name) {
 // Catálogo lido direto pelo navegador do site: libera só as origens de STORE_ALLOWED_ORIGINS.
 // "Vary: Origin" vai sempre: o catálogo fica em cache na CDN, e sem ele uma resposta guardada
 // para quem não mandou Origin seria servida ao site sem a liberação (e o navegador bloquearia).
-function corsHeaders(req) {
+function corsHeaders(req, kind) {
   const origin = req.headers.origin;
+  // App do clube: só as origens do próprio app; a sessão vai no Authorization (sem cookie).
+  if (kind === 'club') {
+    if (!origin || !config.club.allowedOrigins.includes(origin)) return { Vary: 'Origin' };
+    return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', Vary: 'Origin' };
+  }
   const allowed = config.store.allowedOrigins;
   if (!origin || !(allowed.includes('*') || allowed.includes(origin))) return { Vary: 'Origin' };
   return { 'Access-Control-Allow-Origin': allowed.includes('*') ? '*' : origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' };
@@ -301,16 +331,17 @@ async function handleRequest(req, res, pathname, searchParams) {
     const candidates = compiled.filter(r => r.regex.test(pathname));
     if (!candidates.length) throw notFound('Rota da API não encontrada.');
     if (req.method === 'OPTIONS' && candidates.some(r => r.cors)) {
-      res.writeHead(204, { ...corsHeaders(req), 'Access-Control-Max-Age': '600' });
+      res.writeHead(204, { ...corsHeaders(req, candidates.find(r => r.cors).cors), 'Access-Control-Max-Age': '600' });
       return res.end();
     }
     const route = candidates.find(r => r.method === req.method);
     if (!route) throw new HttpError(405, 'Método não permitido nesta rota.');
-    extraHeaders = route.cors ? corsHeaders(req) : {};
+    extraHeaders = route.cors ? corsHeaders(req, route.cors) : {};
     const params = Object.fromEntries(Object.entries(pathname.match(route.regex).groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
     const query = Object.fromEntries(searchParams);
     let user = null;
     if (route.auth === 'user') user = await authenticate(req);
+    if (route.auth === 'member') user = await authenticateMember(req);
     if (route.auth === 'connector') user = authenticateConnector(req);
     if (route.auth === 'leads') checkToken(req, query, config.leadsWebhookToken, 'LEADS_WEBHOOK_TOKEN');
     if (route.auth === 'store') checkToken(req, {}, config.store.apiToken, 'STORE_API_TOKEN');

@@ -4,6 +4,8 @@
 import crypto from 'node:crypto';
 import { getStore, C } from './store/index.js';
 import { rebuildCatalog } from './services/catalog.js';
+import { signup, updateClubRules, receiveSales } from './services/club.js';
+import { DEFAULT_CLUB } from '../public/shared/club.js';
 import { DEFAULT_CHANNELS, channelFees, marginOf, todayInSaoPaulo } from '../public/shared/domain.js';
 
 let seeding = null;
@@ -194,4 +196,26 @@ async function seed(store) {
   ]);
 
   await rebuildCatalog();
+  await seedClub(users.owner);
+}
+
+// Clube: um sócio de mentira com compras, para ver o app funcionando (CPF 529.982.247-25, senha clube-demo).
+async function seedClub(owner) {
+  await updateClubRules(owner, {
+    ...DEFAULT_CLUB, enabled: true,
+    offers: [
+      ['8596', 'Quatree Gourmet Cães 15 kg', 'quatree-gourmet-adultos-15kg', 'caes', 18990, 17490],
+      ['8597', 'Quatree Gourmet Gatos 20 kg', 'quatree-gourmet-gatos-castrados-20kg', 'gatos', 27990, 24990],
+      ['7302', 'Simparic Trio 3 comprimidos', 'simparic-trio-12mg', 'farmacia', 23990, 21990],
+      ['8598', 'Booker Dog Carne 15 kg', 'booker-dog-carne-25kg', 'caes', 11990, 10790],
+      ['7303', 'NexGard 2 a 4 kg', 'nexgard-2-4kg', 'farmacia', 7990, 7190],
+      ['7411', 'Tapete Keldog Slim 30 un.', 'tapete-keldog-30un', 'caes', 6290, 5490]
+    ].map(([sku, name, photo, group, price, clubPrice]) => ({ sku, name, group, price, clubPrice, photo: `https://shoppingrural.com/img/products/${photo}.webp`, until: day(9), maxQty: 5 }))
+  });
+  await signup({ cpf: '52998224725', name: 'João Pereira', phone: '34900000000', password: 'clube-demo', accept: true });
+  const at = new Date(Date.now() + 1000).toISOString();
+  await receiveSales({ sales: [
+    { id: 'demo-1', at, cpf: '52998224725', status: 'finalizada', total: 1862.3, items: [{ sku: '8596', qty: 1, total: 189.9 }] },
+    { id: 'demo-2', at, cpf: '52998224725', status: 'finalizada', total: 478.4, items: [{ sku: '7302', qty: 1, total: 239.9 }] }
+  ] });
 }
