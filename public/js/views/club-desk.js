@@ -1,8 +1,9 @@
 // Caixa do clube: a janela que fica aberta no computador do caixa.
 // O UniPlus é só leitura, então o desconto é dado lá como um desconto comum; aqui o caixa vê quanto dar e toca
 // em "Desconto dado", para o app descontar do saldo do cliente.
-// Quando o conector mostra uma venda aberta com CPF de sócio, a janela acende sozinha. Se o banco não mostrar as
-// vendas abertas, o caixa digita o CPF (ou passa o leitor no código do app).
+// O pedido do vendedor com CPF de sócio aparece aqui antes de o cliente chegar: o caixa toca no nome. Não acende
+// sozinho porque o mesmo pedido aparece nos três caixas, e o cliente só vai a um. Quem vem direto ao caixa: digita o
+// CPF (ou passa o leitor no código do app). Venda aberta com número de caixa, se um dia vier, acende sozinha.
 import { get, post } from '../api.js';
 import { esc, icon, pageHead, button, notice, tag, toast, confirmDialog, openModal, num } from '../ui.js';
 import { brl, centsFrom, reais } from './common.js';
@@ -16,11 +17,11 @@ const sameDay = iso => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'Am
 const first = name => String(name || '').split(' ')[0];
 
 function clear(state) {
-  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf']) delete state[key];
+  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf', 'order']) delete state[key];
 }
 function choose(state, sale) {
   clear(state);
-  Object.assign(state, { member: sale.member, saleId: sale.saleId, purchase: sale.total ? reais(sale.total) : '' });
+  Object.assign(state, { member: sale.member, saleId: sale.saleId, order: sale.order, purchase: sale.total ? reais(sale.total) : '' });
 }
 
 // Quanto dar de desconto com o que está marcado. Um vale por compra; o cashback entra até o valor que falta pagar.
@@ -99,8 +100,10 @@ function findPanel(ctx) {
 function tills(ctx) {
   const waiting = ctx.data.open.filter(o => !o.done && o.saleId !== ctx.state.saleId);
   if (!waiting.length) return '';
-  return `<div class="desk-tills"><p>${ctx.state.member ? 'Em outro caixa' : 'Sócios no caixa agora'}</p>${waiting.map(o => `<button type="button" class="desk-till" data-action="desk-open" data-id="${esc(o.saleId)}">
-    ${o.pdv ? `<small>Caixa ${esc(o.pdv)}</small>` : ''}<strong>${esc(o.member.name)}</strong></button>`).join('')}</div>`;
+  const balance = m => m.cashback + m.vouchers.reduce((sum, v) => sum + v.value, 0);
+  const detail = o => (o.order ? `Pedido ${esc(o.order)}${o.total ? ` · ${brl(o.total)}` : ''}` : o.pdv ? `Caixa ${esc(o.pdv)}` : '');
+  return `<div class="desk-tills"><p>${ctx.state.member ? 'Outros sócios na loja' : 'Sócios na loja agora. Toque no nome quando ele chegar no caixa.'}</p>${waiting.map(o => `<button type="button" class="desk-till" data-action="desk-open" data-id="${esc(o.saleId)}">
+    <span><strong>${esc(o.member.name)}</strong>${detail(o) ? `<small>${detail(o)}</small>` : ''}</span>${balance(o.member) ? tag(`Tem ${brl(balance(o.member))}`, 'ok') : ''}</button>`).join('')}</div>`;
 }
 
 const useTag = u => (u.undone ? tag('Desfeito', 'muted') : !u.checked ? '' : u.checked.ok ? tag('Conferido na venda', 'ok') : tag(u.checked.discount ? `Na venda saiu ${brl(u.checked.discount)}` : 'Na venda saiu sem desconto', 'danger'));
@@ -137,23 +140,23 @@ export default {
   async load({ state }) {
     const data = await get('/club/desk/now');
     const mine = state.saleId ? data.open.find(o => o.saleId === state.saleId) : null;
-    if (state.saleId && !mine) clear(state); // a venda fechou: volta a esperar
+    if (state.saleId && !mine && !state.order) clear(state); // a venda fechou: volta a esperar (o pedido fica até o caixa dizer "próximo")
     if (mine && !state.done && !state.typed && mine.total) state.purchase = reais(mine.total);
     if (!state.member && !state.done && !state.cpf) {
-      const waiting = data.open.filter(o => !o.done && o.saleId !== state.skip);
+      const waiting = data.open.filter(o => !o.order && !o.done && o.saleId !== state.skip);
       const till = savedTill();
       const next = waiting.find(o => till && o.pdv === till) || (waiting.length === 1 && !till ? waiting[0] : null);
       if (next) choose(state, next);
     }
     // O nome aparece no título da janela: dá para ver até com ela minimizada.
-    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : 'Caixa do clube';
+    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : data.open.some(o => !o.done) ? `Sócio na loja (${data.open.filter(o => !o.done).length})` : 'Caixa do clube';
     return data;
   },
 
   render(ctx) {
     const front = mini() ? '' : button('Deixar sempre na frente', { action: 'desk-window', icon: 'external' });
     return `${pageHead({ title: 'Caixa do clube', lead: 'Veja se o cliente é do clube e quanto ele tem para usar.', actions: front })}
-    <div class="desk-grid"><div>${ctx.state.member || ctx.state.done ? memberPanel(ctx) : findPanel(ctx)}${tills(ctx)}</div>${usesPanel(ctx)}</div>`;
+    <div class="desk-grid"><div>${ctx.state.member || ctx.state.done ? memberPanel(ctx) + tills(ctx) : tills(ctx) + findPanel(ctx)}</div>${usesPanel(ctx)}</div>`;
   },
 
   enter({ state }) { if (!state.member) document.getElementById('desk-cpf')?.focus({ preventScroll: true }); },

@@ -52,6 +52,8 @@ function readForm(form) {
     pointsPerReal: decimal(pick(form, 'pointsPerReal')),
     rewardDays: whole(pick(form, 'rewardDays')),
     cashbackMinPurchase: centsFrom(pick(form, 'cashbackMinPurchase')) || 0,
+    receiptDays: whole(pick(form, 'receiptDays')),
+    receiptsPerMonth: whole(pick(form, 'receiptsPerMonth')),
     rewards: [...form.querySelectorAll('[data-reward]')].map(row => ({
       id: row.dataset.reward, value: centsFrom(pick(row, 'value')) || 0, cost: whole(pick(row, 'cost')), minPurchase: centsFrom(pick(row, 'minPurchase')) || 0
     })),
@@ -69,6 +71,8 @@ function explain(form) {
   const per100 = Math.floor(100 * rules.pointsPerReal);
   form.querySelector('[data-say-points]').textContent = rules.pointsPerReal > 0 ? `Uma compra de R$ 100,00 dá ${num(per100)} pontos.` : 'Informe quantos pontos vale cada R$ 1,00.';
   form.querySelector('[data-say-cashback]').textContent = rules.cashbackMinPurchase ? `O cliente só usa o cashback em compras de ${brl(rules.cashbackMinPurchase)} ou mais.` : 'O cliente pode usar o cashback em qualquer compra.';
+  form.querySelector('[data-say-receipts]').textContent = !rules.receiptDays ? 'Desligado: quem esquecer de falar o CPF perde os pontos da compra.'
+    : `O cliente tem ${rules.receiptDays} ${rules.receiptDays === 1 ? 'dia' : 'dias'} para lançar a nota no app, até ${rules.receiptsPerMonth} por mês. Só vale nota sem CPF, uma vez cada.`;
   rules.rewards.forEach((r, i) => {
     const row = form.querySelectorAll('[data-reward]')[i], say = row.querySelector('[data-say]');
     const spend = rules.pointsPerReal > 0 ? (r.cost / rules.pointsPerReal) * 100 : 0;
@@ -134,6 +138,12 @@ export default {
         <section class="panel"><div class="panel-head"><h2>Cashback</h2></div>
           <div class="club-fields two">${moneyField('Compra mínima para usar o cashback', 'cashbackMinPurchase', rules.cashbackMinPurchase ? reais(rules.cashbackMinPurchase) : '0,00')}</div>
           <p class="club-say" data-say-cashback></p></section>
+
+        <section class="panel"><div class="panel-head"><h2>Quem esqueceu de falar o CPF</h2></div>
+          <p class="club-intro">O cliente lê o QR code da nota no app e a compra vira pontos.</p>
+          <div class="club-fields two">${plainField('Dias para lançar a nota', 'receiptDays', rules.receiptDays, { hint: 'Coloque 0 para desligar.' })}
+            ${plainField('Notas por cliente a cada 30 dias', 'receiptsPerMonth', rules.receiptsPerMonth)}</div>
+          <p class="club-say" data-say-receipts></p></section>
 
         <section class="panel"><div class="panel-head"><h2>Preço de sócio</h2></div>
           <p class="club-intro">O cliente paga o preço da loja no caixa. A diferença volta para ele como cashback no app.</p>

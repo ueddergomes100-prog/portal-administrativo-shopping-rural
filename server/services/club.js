@@ -15,6 +15,7 @@ import { todayInSaoPaulo } from '../../public/shared/domain.js';
 import { listCatalog } from './store.js';
 import { setIntegrationState } from './integrations.js';
 import { pricesOf } from './products.js';
+import { noticeVisit, removeDevices } from './club-notices.js';
 
 export const TERMS_VERSION = '2026-12-22';
 const SESSION_DAYS = 180;
@@ -71,6 +72,8 @@ export async function updateClubRules(user, input) {
     pointsPerReal,
     rewardDays: int(input.rewardDays, 'Validade do vale', { min: 1, max: 730 }),
     cashbackMinPurchase: int(input.cashbackMinPurchase ?? 0, 'Compra mínima para usar o cashback'),
+    receiptDays: int(input.receiptDays ?? DEFAULT_CLUB.receiptDays, 'Dias para lançar a nota', { max: 30 }),
+    receiptsPerMonth: int(input.receiptsPerMonth ?? DEFAULT_CLUB.receiptsPerMonth, 'Notas por cliente', { min: 1, max: 60 }),
     rewards: list(input.rewards, 20, 'Vales').map(r => {
       const reward = {
         id: slug(r.id), value: int(r.value, 'Valor do vale', { min: 100 }),
@@ -133,7 +136,7 @@ export async function clubConfig() {
   const today = todayInSaoPaulo();
   return {
     enabled: rules.enabled, pointsPerReal: rules.pointsPerReal, rewardDays: rules.rewardDays,
-    cashbackMinPurchase: rules.cashbackMinPurchase, termsVersion: TERMS_VERSION,
+    cashbackMinPurchase: rules.cashbackMinPurchase, termsVersion: TERMS_VERSION, receiptDays: rules.receiptDays,
     rewards: [...rules.rewards].sort((a, b) => a.cost - b.cost),
     offers: await withStorePrices(rules.offers.filter(o => o.until >= today && (!o.from || o.from <= today)))
   };
@@ -277,6 +280,7 @@ export async function changePassword(member, input) {
   await confirmPassword(member, input.current);
   const passwordHash = hashPassword(checkPassword(input.password, member.cpf));
   const next = await changeMember(member.id, m => ({ ...m, passwordHash, version: (m.version || 1) + 1, mustChangePassword: false, updatedAt: now() }));
+  await removeDevices(member.id); // o app deste celular se registra de novo
   return { token: await openSession(member.id, next.version), member: memberView(next) };
 }
 
@@ -295,9 +299,12 @@ export async function deleteAccount(member, input) {
   await confirmPassword(member, input.password);
   const store = getStore();
   await store.remove(C.clubMembers, member.id);
+  await removeDevices(member.id);
   const mine = { where: [['memberId', '==', member.id]] };
   for (const s of await store.list(C.clubSessions, mine)) await store.remove(C.clubSessions, s.id);
   for (const s of await store.list(C.clubSales, mine)) await store.remove(C.clubSales, s.id);
+  // A nota continua marcada como usada, sem dizer por quem.
+  for (const r of await store.list(C.clubReceipts, mine)) await store.update(C.clubReceipts, r.id, { memberId: '' });
   for (const u of await store.list(C.clubUses, mine)) await store.update(C.clubUses, u.id, { memberId: '', memberName: 'Conta apagada' });
   return { ok: true };
 }
@@ -328,7 +335,7 @@ export async function redeem(member, input) {
 // ---------------------------------------------------------------------------
 const money = value => { const n = toCents(value); if (!Number.isFinite(n) || n < 0) throw badRequest('Venda com valor inválido.'); return n; };
 
-function readSale(raw) {
+export function readSale(raw) {
   const id = String(raw?.id ?? '').trim();
   if (!id || id.length > 120) throw badRequest('Venda sem código.');
   const time = Date.parse(raw.at);
@@ -371,12 +378,15 @@ async function noteSales() {
 
 // Descontos dados no caixa que ainda esperam a venda fechada ficam anotados no sócio (`pendingUses`), para
 // conferir sem consulta a mais. A venda serve se é a mesma (saleId) ou se fechou perto da hora do desconto.
+// O desconto anotado no pedido do vendedor também vai pela hora: a venda do caixa tem outro número.
+const ORDER = 'pedido-';
 function useOfSale(pending, sale) {
   const apart = u => Date.parse(sale.at) - Date.parse(u.at);
-  return pending.find(u => u.saleId === sale.id) || pending.find(u => !u.saleId && apart(u) > -HOUR && apart(u) < 2 * HOUR) || null;
+  return pending.find(u => u.saleId === sale.id) || pending.find(u => (!u.saleId || u.saleId.startsWith(ORDER)) && apart(u) > -HOUR && apart(u) < 2 * HOUR) || null;
 }
 
-function applySale(store, rules, memberId, sale) {
+// `kind` é como a compra aparece no extrato: 'sale' (CPF no caixa) ou 'receipt' (nota lançada no app).
+export function applySale(store, rules, memberId, sale, kind = 'sale') {
   return store.transaction(async t => {
     const member = await t.get(C.clubMembers, memberId);
     const saved = await t.get(C.clubSales, sale.key);
@@ -392,7 +402,7 @@ function applySale(store, rules, memberId, sale) {
     t.set(C.clubSales, sale.key, { saleId: sale.id, memberId, at: sale.at, total: sale.total, discount: sale.discount, canceled: sale.canceled, points, cashback, updatedAt: now() });
     t.set(C.clubMembers, memberId, withStatement(
       { ...member, points: member.points + change.points, cashback: member.cashback + change.cashback, pendingUses: hit ? pending.filter(u => u !== hit) : pending },
-      { kind: saved ? 'adjust' : 'sale', total: sale.total, ...change }
+      { kind: saved ? 'adjust' : kind, total: sale.total, ...change }
     ));
     if (use) t.set(C.clubUses, use.id, { ...use, checked: { at: now(), discount: sale.discount, ok: sale.discount >= use.discount } });
     return change.points < 0 || change.cashback < 0 ? 'reversed' : 'credited';
@@ -417,14 +427,18 @@ function deskView(member) {
   return { id: member.id, name: member.name, cpf: maskCpf(member.cpf), points, cashback, vouchers };
 }
 
-// O conector manda a lista INTEIRA de vendas abertas com CPF, sempre que ela muda (e de vez em quando para
-// dizer que continua ligado). Só fica quem é sócio; o CPF dos outros é descartado aqui mesmo.
+// O conector manda a lista INTEIRA de quem está comprando agora com CPF (pedido do vendedor esperando o caixa, ou
+// venda aberta no caixa), sempre que ela muda e de vez em quando para dizer que continua ligado. Só fica quem é
+// sócio; o CPF dos outros é descartado aqui mesmo. Sócio que acabou de aparecer recebe o aviso no celular.
 const CHECKOUT_TTL = 5 * 60_000;
+// O pedido sai da lista quando passa no caixa: continua na janela por mais uns minutos, para o caixa achar o cliente.
+const LEAVING_MS = 4 * 60_000;
+const inStore = i => !i.goneAt || Date.now() - Date.parse(i.goneAt) < LEAVING_MS;
 export async function receiveCheckout(body) {
   if (!Array.isArray(body.open) || body.open.length > 50) throw badRequest('Envie { open: [...] } com até 50 vendas abertas.');
   const store = getStore();
   const before = (await store.get(C.clubCheckout, 'now'))?.items || [];
-  const items = [];
+  const items = [], arrived = [];
   for (const raw of body.open) {
     const cpf = onlyDigits(raw?.cpf), saleId = String(raw?.id ?? '').trim().slice(0, 120);
     if (!saleId || !validCpf(cpf)) continue;
@@ -432,11 +446,22 @@ export async function receiveCheckout(body) {
     const known = before.find(i => i.saleId === saleId && i.memberId === memberId);
     if (!known && !(await store.get(C.clubMembers, memberId))) continue;
     const total = toCents(raw.total);
-    items.push({ saleId, memberId, pdv: clean.text(raw.pdv, { max: 20 }), total: total > 0 ? total : 0, at: known?.at || now() });
+    const item = { saleId, memberId, pdv: clean.text(raw.pdv, { max: 20 }), order: clean.text(raw.order, { max: 20 }), total: total > 0 ? total : 0, at: known?.at || now() };
+    items.push(item);
+    if (!known) arrived.push(item);
+  }
+  for (const old of before) {
+    if (!old.order || items.some(i => i.saleId === old.saleId)) continue;
+    const item = { ...old, goneAt: old.goneAt || now() };
+    if (inStore(item)) items.push(item);
   }
   // Ninguém do clube antes nem agora: não grava nada (é o caso da maioria das vendas).
   if (items.length || before.length) await store.set(C.clubCheckout, 'now', { items, at: now() });
-  return { received: body.open.length, members: items.length };
+  if (arrived.length) {
+    const rules = await getClubRules();
+    await Promise.all(arrived.map(i => noticeVisit(i.memberId, i.total, rules)));
+  }
+  return { received: body.open.length, members: items.filter(i => !i.goneAt).length };
 }
 
 // Janela do caixa: quem é do clube e está passando compra agora, e os descontos de hoje.
@@ -446,11 +471,11 @@ export async function deskNow(user) {
   const [doc, uses, rules] = await Promise.all([
     store.get(C.clubCheckout, 'now'), store.list(C.clubUses, { orderBy: 'at', direction: 'desc', limit: MANAGERS.includes(user.role) ? 30 : 12 }), getClubRules()
   ]);
-  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items : [];
+  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items.filter(inStore) : [];
   const open = [];
   for (const item of live) {
     const member = await store.get(C.clubMembers, item.memberId);
-    if (member) open.push({ saleId: item.saleId, pdv: item.pdv, total: item.total, at: item.at, done: uses.some(u => u.saleId === item.saleId && !u.undone), member: deskView(member) });
+    if (member) open.push({ saleId: item.saleId, pdv: item.pdv, order: item.order || '', total: item.total, at: item.at, done: uses.some(u => u.saleId === item.saleId && !u.undone), member: deskView(member) });
   }
   const today = todayInSaoPaulo();
   const seen = MANAGERS.includes(user.role) ? uses : uses.filter(u => todayInSaoPaulo(new Date(u.at)) === today);
@@ -517,6 +542,7 @@ export async function resetMemberPassword(user, id) {
   const password = Array.from({ length: 8 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[crypto.randomInt(31)]).join('');
   const passwordHash = hashPassword(password);
   await changeMember(id, m => ({ ...m, passwordHash, version: (m.version || 1) + 1, mustChangePassword: true, failed: 0, lockedUntil: '', updatedAt: now() }));
+  await removeDevices(id);
   await audit(user, { action: 'club.password', entity: 'club', entityId: id, summary: 'Clube: criou senha provisória para um sócio' });
   return { password };
 }

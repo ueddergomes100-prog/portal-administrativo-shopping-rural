@@ -13,6 +13,8 @@ export const DEFAULT_CLUB = {
     { id: 'vale-60', value: 6000, cost: 6000, minPurchase: 40000 }
   ],
   cashbackMinPurchase: 0, // compra mínima para usar o cashback
+  receiptDays: 7, // "Esqueci de falar o CPF": prazo para lançar a nota no app (0 = desligado)
+  receiptsPerMonth: 4, // e quantas notas por sócio em 30 dias
   offers: [] // { id, sku, name, photo, group, price, clubPrice, until, maxQty }
 };
 
@@ -35,6 +37,19 @@ export function validCpf(value) {
 export const formatCpf = value => onlyDigits(value).slice(0, 11)
   .replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/, '$1.$2.$3-$4');
 export const maskCpf = value => { const c = onlyDigits(value); return c.length === 11 ? `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**` : ''; };
+
+// Chave da nota (NFC-e, 44 números), lida do QR code ou digitada. O último número confere os outros.
+// No QR, a chave vem no endereço: ...?p=<chave>|2|1|...  (ou ?chNFe=<chave>).
+export function receiptKey(value) {
+  const text = String(value ?? '');
+  const inLink = /[?&](?:p|chNFe)=(\d{44})(?!\d)/i.exec(text);
+  const key = inLink ? inLink[1] : /^[\d\s.-]+$/.test(text) ? onlyDigits(text) : '';
+  if (key.length !== 44 || key.slice(20, 22) !== '65') return '';
+  let sum = 0;
+  for (let i = 0; i < 43; i++) sum += Number(key[42 - i]) * (2 + (i % 8));
+  const digit = sum % 11 < 2 ? 0 : 11 - (sum % 11);
+  return digit === Number(key[43]) ? key : '';
+}
 
 export const toCents = reais => Math.round(Number(reais) * 100);
 export const pointsFor = (totalCents, rules) => Math.max(0, Math.floor((totalCents / 100) * rules.pointsPerReal + 1e-9));

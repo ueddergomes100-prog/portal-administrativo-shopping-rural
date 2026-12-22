@@ -97,29 +97,41 @@ Diga como se ligam (qual coluna une cabeçalho, itens e pagamentos).
 - Em 30 dias: 7.667 vendas (256 por dia), 2.351 com CPF (31%); 66 devoluções, 39 de venda com CPF.
 - São 3 caixas. A venda fechada chegou ao banco em menos de 40 s (uma medida só). O relógio do caixa 1 está uns 5 min adiantado.
 - Não há índice por data em `operacao`: consulta por data passa por todas as vendas (quase 3 s). Por isso o corte pela chave.
-- **Venda em andamento: ainda não se sabe.** Nenhuma apareceu numa olhada, e a configuração dos caixas cita um banco
-  próprio em cada um (`BaseLocal`), sinal de que só a fechada chega ao servidor. Falta o teste com o caixa (pergunta 7).
-- `connector/consultas/vendas.sql` está pronta e testada num banco local com 400 mil vendas. A versão anterior, sem o corte
-  e sem as devoluções, foi conferida no banco da loja (148 vendas de 3 dias, sem diferença). **Falta rodar a final lá.**
+- **O pedido do vendedor aparece no banco antes do caixa** (responde a pergunta 7 para 94% das vendas). Fica em `dav` com
+  `tipodocumento = 4`: `cnpjcpfcliente`, `valor`, `datainclusao`, `status` (1 fechado, esperando o caixa; 2 passou pelo caixa;
+  3 cancelado). Itens em `davitem` (`iddav`). Ligação com a venda: `item.numerodav = dav.codigo`, mais `tipodav`, `datadav` e
+  filial (`dav.idoperacao` vem vazio). Há índice em `dav.status`. É gravado uma vez só,
+  quando o vendedor salva (`dataalteracao` igual a `datainclusao`); o caixa começa a venda, na mediana, 2min43s depois.
+- Em 30 dias: 7.214 vendas de pedido e 453 diretas no caixa. Todas as 2.325 vendas de pedido com CPF já tinham o CPF no
+  pedido; das diretas, só 26 têm CPF. Do pedido ao fim da venda, no mesmo dia: metade em até 2min40s, 10% mais rápidas perto de 1 min.
+- Pedido em `status = 1` pode ser antigo (há os que só passam no caixa no outro dia): para "está na loja agora", limitar pela hora.
+- `vendas-abertas.sql` (pedidos) e `vendas.sql` com a chave da nota rodaram no banco da loja em 22/12/2026: 12 ms e 113 ms; as
+  3 notas de teste vieram certas. Não se sabe se `status = 2` é gravado ao puxar o pedido ou ao finalizar.
+- Venda direta no caixa e ainda aberta: não se sabe se aparece no banco (falta o teste).
+- Chave da NFC-e (a do QR da nota): `operacao.chaveacessonfce`, em 100% das vendas. Serve para resgatar pontos de nota sem CPF.
+- `connector/consultas/vendas.sql` rodou no banco da loja em 22/12/2026: `vendas:testar` respondeu "certa", em 0,3 a
+  0,7 s, pela chave. O usuário do banco não tem permissão de gravar em `operacao`.
+- O projeto fica na área de trabalho do computador da loja (não em `C:\ShoppingRural\portal`), atualizado até `c98a07e`, com o
+  `pg` instalado. **Ligado em 22/12/2026, 19:11**: 746 vendas com CPF (10 dias) enviadas
+  na primeira leitura, sem erro. Reiniciar o conector pede administrador. No Codex de lá, usar `npm.cmd`.
+- A janela "npm run sync:uniplus:auto" é do CRM, outro projeto, e abre a cada 5 minutos por cima de tudo: não mexer.
 
 ## Como o caixa fica sabendo que o CPF tem benefício
 
 O caixa trabalha no UniPlus, e o UniPlus não sabe do clube. Por isso fica no caixa uma **janela do
 clube**: num cantinho da tela do computador do caixa ou num tablet ao lado. Ela acende sozinha.
 
-1. O caixa digita o CPF no UniPlus, como sempre.
-2. O conector, lendo o banco a cada 2 ou 3 segundos, vê a **venda aberta** com aquele CPF
-   (depende da pergunta 7 do roteiro) e avisa o portal.
-3. Se o CPF é do clube, a janela acende: "**João é do clube. Tem R$ 22,40 para usar**
+1. O vendedor faz o pedido no UniPlus com o CPF, como sempre.
+2. O conector, lendo o banco a cada 3 segundos, vê o **pedido** com aquele CPF e avisa o portal.
+3. Se o CPF é do clube, o nome aparece na janela com o número do pedido. O caixa toca nele: "**João é do clube. Tem R$ 22,40 para usar**
    (vale R$ 10 + cashback R$ 12,40; compra mínima R$ 100)". Se não é, ela não faz nada.
-4. (Ainda não feito) Na mesma hora o celular do cliente recebe: "Você está no caixa da Shopping Rural. Tem R$ 22,40
-   para usar: peça ao caixa." Assim os dois ficam sabendo.
+4. Na mesma hora o celular do cliente recebe: "Você tem R$ 22,40 para usar hoje. Avise o caixa antes de pagar."
+   (Se ele ligou os avisos no app.) Assim os dois ficam sabendo.
 5. O caixa dá o desconto comum no UniPlus e toca em "Desconto dado" na janela. Depois o portal
    confere lendo a venda fechada.
 
-**Se a venda aberta não ficar no banco** (só aparece depois de finalizada), a janela tem um campo
-"CPF do cliente": o caixa digita o CPF ali também, ou lê o QR do app. Funciona, mas é um passo a
-mais para o caixa.
+**Quem vai direto ao caixa** (6% das vendas) não tem pedido: o caixa digita o CPF também na janela, ou lê o QR
+do app. Se ninguém falou o CPF, o cliente lança a nota no app depois ("Esqueci de falar o CPF").
 
 Quanto menos coisa o caixa precisar fazer, melhor. Por isso o **preço de sócio** e o **leve 3 pague 2**
 viram **cashback que volta sozinho** (nada a fazer no caixa). O caixa só age quando o cliente tem

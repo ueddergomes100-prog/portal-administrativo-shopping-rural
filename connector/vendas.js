@@ -4,11 +4,13 @@
 // desfeita, com tempo limite, e o texto precisa ser um único SELECT.
 //
 // Fica desligado até existir UNIPLUS_DB_URL no .env desta máquina e os arquivos com as consultas:
-//   connector/consultas/vendas.sql          vendas FECHADAS com CPF a partir de $1 (data e hora)
-//       colunas: id, at, cpf, status ('finalizada' | 'cancelada'), total, discount, items (JSON [{sku, qty, total}])
+//   connector/consultas/vendas.sql          vendas FECHADAS com CPF a partir de $1 (data e hora); ou, com $2 (lista
+//                                           de chaves de nota), essas vendas: é o "Esqueci de falar o CPF" do app
+//       colunas: id, key, at, cpf, status ('finalizada' | 'cancelada'), total, discount, items (JSON [{sku, qty, total}])
 //       em ordem de `at`, no máximo 200 linhas
-//   connector/consultas/vendas-abertas.sql  (se o banco mostrar) vendas ABERTAS agora que já têm CPF
-//       colunas: id, pdv, cpf, total
+//   connector/consultas/vendas-abertas.sql  quem está comprando AGORA e já tem CPF: os pedidos do vendedor que
+//                                           esperam o caixa (e a venda aberta no caixa, se um dia o banco mostrar)
+//       colunas: id, pdv, pedido (número do pedido), cpf, total
 //
 // Conferir sem mandar nada ao portal: npm run vendas:testar
 import fs from 'node:fs';
@@ -93,7 +95,7 @@ export function createSalesSync({ db, queries, post, stateFile, now = Date.now }
     let from = cursor === null ? start : recheck ? Math.min(cursor, start) : cursor - OVERLAP;
     let count = 0, newest = cursor ?? start;
     for (;;) {
-      const sales = (await db.query(queries.closed, [new Date(from).toISOString()])).map(mapSale);
+      const sales = (await db.query(queries.closed, [new Date(from).toISOString(), null])).map(mapSale);
       const fresh = sales.filter(s => s.cpf.length === 11 && sent.get(s.id) !== JSON.stringify(s));
       if (fresh.length) {
         const result = await post('/api/connector/uniplus/sales', { sales: fresh });
@@ -120,7 +122,7 @@ export function createSalesSync({ db, queries, post, stateFile, now = Date.now }
   let lastOpen = '', lastTotals = '', lastOpenAt = 0;
   async function open() {
     const rows = await db.query(queries.open);
-    const list = rows.map(r => ({ id: String(r.id), pdv: String(r.pdv ?? ''), cpf: digits(r.cpf), total: Number(r.total) || 0 }))
+    const list = rows.map(r => ({ id: String(r.id), pdv: String(r.pdv ?? ''), order: String(r.pedido ?? ''), cpf: digits(r.cpf), total: Number(r.total) || 0 }))
       .filter(r => r.cpf.length === 11).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 50);
     const key = list.map(r => `${r.id}/${r.pdv}/${r.cpf}`).join(), totals = list.map(r => r.total).join();
     if (key === lastOpen && (!list.length || now() - lastOpenAt < (totals === lastTotals ? 120_000 : 20_000))) return false;
@@ -128,7 +130,23 @@ export function createSalesSync({ db, queries, post, stateFile, now = Date.now }
     lastOpen = key; lastTotals = totals; lastOpenAt = now();
     return true;
   }
-  return { closed, open };
+
+  // Notas que o sócio lançou no app porque esqueceu de falar o CPF. O portal diz quais procurar; aqui acha a venda
+  // pela chave. De hora em hora pede de novo as já lançadas, para tirar os pontos de quem devolveu ou cancelou.
+  let receiptsAt = 0;
+  async function receipts() {
+    const recheck = now() - receiptsAt > HOUR;
+    const { receipts: wanted = [] } = await post('/api/connector/uniplus/receipts', { results: [], recheck });
+    for (let i = 0; i < wanted.length; i += 50) {
+      const part = wanted.slice(i, i + 50);
+      const rows = await db.query(queries.closed, [null, part.map(r => r.key)]);
+      const found = new Map(rows.map(row => [String(row.key).trim(), mapSale(row)]));
+      await post('/api/connector/uniplus/receipts', { results: part.map(r => ({ id: r.id, sale: found.get(r.key) || null })) });
+    }
+    if (recheck) receiptsAt = now();
+    return wanted.length;
+  }
+  return { closed, open, receipts };
 }
 
 // Repete `fn` a cada `ms`, sem encavalar. Em falha, espera cada vez mais (até 5 min) e avisa uma vez só no log.
@@ -147,7 +165,7 @@ function loop(name, ms, fn) {
   run();
 }
 
-export async function startSales({ databaseUrl, portalUrl, token, dataDir, salesSeconds = 60, openSeconds = 3 }) {
+export async function startSales({ databaseUrl, portalUrl, token, dataDir, salesSeconds = 60, openSeconds = 3, receiptSeconds = 20 }) {
   if (!databaseUrl) return;
   const queries = loadQueries();
   if (!queries.closed) return console.log('[clube] falta connector/consultas/vendas.sql: as vendas ainda não são lidas (docs/CLUBE_LEITURA_VENDAS.md).');
@@ -166,8 +184,9 @@ export async function startSales({ databaseUrl, portalUrl, token, dataDir, sales
     const n = await sync.closed();
     if (n) console.log(`[clube] ${n} venda(s) com CPF enviada(s).`);
   });
-  if (queries.open) loop('caixa', openSeconds * 1000, sync.open);
-  console.log(`[clube] lendo as vendas a cada ${salesSeconds}s${queries.open ? ` e o caixa a cada ${openSeconds}s` : ' (sem vendas abertas: o caixa digita o CPF na janela do clube)'}.`);
+  loop('notas', receiptSeconds * 1000, sync.receipts);
+  if (queries.open) loop('pedidos', openSeconds * 1000, sync.open);
+  console.log(`[clube] lendo as vendas a cada ${salesSeconds}s${queries.open ? ` e os pedidos a cada ${openSeconds}s` : ' (sem os pedidos do vendedor: o caixa digita o CPF na janela do clube)'}.`);
 }
 
 // npm run vendas:testar — roda as consultas e mostra o que veio, com o CPF escondido. Não manda nada.
@@ -180,7 +199,7 @@ async function selfTest() {
   const db = await connectDatabase(url);
   const hide = cpf => (cpf.length === 11 ? `***.${cpf.slice(3, 6)}.***-**` : '(CPF incompleto)');
   try {
-    const sales = (await db.query(queries.closed, [new Date(Date.now() - 7 * 24 * HOUR).toISOString()])).map(mapSale);
+    const sales = (await db.query(queries.closed, [new Date(Date.now() - 7 * 24 * HOUR).toISOString(), null])).map(mapSale);
     console.log(`Vendas fechadas com CPF nos últimos 7 dias (até ${PAGE}): ${sales.length}`);
     for (const s of sales.slice(-5)) console.log(' ', s.id, s.at, hide(s.cpf), s.status, 'total', s.total, 'desconto', s.discount, `itens ${s.items.length}`);
     const problems = [
@@ -193,8 +212,8 @@ async function selfTest() {
     console.log(problems.length ? `ACERTAR: ${problems.join('; ')}.` : 'Consulta das vendas: certa.');
     if (queries.open) {
       const open = await db.query(queries.open);
-      console.log(`Vendas abertas agora com CPF: ${open.length}`);
-      for (const o of open.slice(0, 5)) console.log(' ', o.id, 'caixa', o.pdv, hide(digits(o.cpf)), 'total', o.total);
+      console.log(`Pedidos com CPF esperando o caixa agora: ${open.length}`);
+      for (const o of open.slice(0, 5)) console.log(' ', o.id, 'número', o.pedido, hide(digits(o.cpf)), 'total', o.total);
     } else console.log('Sem connector/consultas/vendas-abertas.sql: o caixa vai digitar o CPF na janela do clube.');
   } finally { await db.close(); }
 }

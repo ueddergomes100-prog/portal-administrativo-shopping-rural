@@ -82,6 +82,24 @@ async function sendWithFirebase(tokens, data) {
   return result.responses.map(r => (r.success ? null : r.error?.code || 'erro'));
 }
 
+// App do clube (docs/CLUBE.md): aqui o próprio celular desenha o aviso. `open` = tela que o app abre no toque;
+// `minutes` = por quanto tempo ainda vale entregar (aviso de "está na loja" não pode chegar à noite).
+export async function sendToPhones(tokens, message) {
+  if (!tokens.length || (!sender && config.backend !== 'firestore')) return { sent: 0, gone: [] };
+  const errors = await (sender || sendToApp)(tokens, message);
+  return { sent: errors.filter(e => !e).length, gone: tokens.filter((_, i) => GONE.has(errors[i])) };
+}
+
+async function sendToApp(tokens, { title, body, open = '', tag = '', minutes = 60 }) {
+  const { app } = await getFirebaseAdmin(config.firebase);
+  const { getMessaging } = await import('firebase-admin/messaging');
+  const result = await getMessaging(app).sendEachForMulticast({
+    tokens, notification: { title, body }, data: { open },
+    android: { priority: 'high', ttl: minutes * 60_000, notification: { channelId: 'loja', tag } }
+  });
+  return result.responses.map(r => (r.success ? null : r.error?.code || 'erro'));
+}
+
 // Lista curta de nomes para o texto do aviso: "A, B, C e mais 4".
 export function shortList(names, max = 3) {
   const list = names.slice(0, max).join(', ');

@@ -25,7 +25,9 @@ export const C = {
   clubSessions: 'clubSessions', // aparelhos em que o sócio está conectado
   clubSales: 'clubSales', // compras de sócios já contadas (impede contar duas vezes)
   clubUses: 'clubUses', // vales e cashback usados no caixa
-  clubCheckout: 'clubCheckout', // sócios que estão no caixa agora (um documento só, 'now')
+  clubCheckout: 'clubCheckout', // sócios comprando agora (um documento só, 'now')
+  clubDevices: 'clubDevices', // celulares que recebem os avisos do clube
+  clubReceipts: 'clubReceipts', // notas lançadas pelo sócio que esqueceu de falar o CPF
   pushTokens: 'pushTokens' // aparelhos com avisos ligados (server/services/push.js); só o servidor lê
 };
 

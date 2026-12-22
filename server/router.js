@@ -38,6 +38,8 @@ import {
   clubConfig, clubScreen, updateClubRules, receiveCheckout, deskNow, signup, login as clubLogin, logout as clubLogout, authenticateMember, memberView, limitByAddress,
   updateProfile, changePassword, deleteAccount, redeem, receiveSales, findMember, useBalance, undoUse, resetMemberPassword
 } from './services/club.js';
+import { claimReceipt, receiptStatus, receiveReceipts } from './services/club-receipts.js';
+import { saveDevice, removeDevice } from './services/club-notices.js';
 import { getStore, C } from './store/index.js';
 
 const ENTITY = '(campaigns|promotions|arts|leads)';
@@ -120,8 +122,10 @@ const routes = [
 
   // Vendas com CPF lidas do UniPlus: viram pontos e cashback de quem é do clube (docs/CLUBE.md).
   ['POST', '/api/connector/uniplus/sales', ({ body }) => receiveSales(body), { auth: 'connector', bodyLimit: 2_000_000 }],
-  // Vendas ABERTAS com CPF: acendem a janela do clube no caixa.
+  // Quem está comprando agora com CPF: acende a janela do caixa e avisa no celular do sócio.
   ['POST', '/api/connector/uniplus/checkout', ({ body }) => receiveCheckout(body), { auth: 'connector' }],
+  // Notas que o sócio lançou no app: devolve quais procurar no UniPlus e recebe as vendas achadas.
+  ['POST', '/api/connector/uniplus/receipts', ({ body }) => receiveReceipts(body), { auth: 'connector', bodyLimit: 2_000_000 }],
 
   // Clube (app de fidelidade). O sócio tem sessão própria, separada da equipe do portal.
   ['GET', '/api/club/config', () => clubConfig(), { auth: 'public', cors: 'club' }],
@@ -132,6 +136,10 @@ const routes = [
   ['PATCH', '/api/club/me', ({ user, body }) => updateProfile(user, body), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/me/password', ({ user, body }) => changePassword(user, body), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/me/delete', ({ user, body }) => deleteAccount(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/me/device', ({ user, body }) => saveDevice(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/me/device/remove', ({ user, body }) => removeDevice(user, body), { auth: 'member', cors: 'club' }],
+  ['POST', '/api/club/receipts', ({ req, user, body }) => { limitByAddress(req, 'receipt', 30); return claimReceipt(user, body); }, { auth: 'member', cors: 'club' }],
+  ['GET', '/api/club/receipts/:id', ({ user, params }) => receiptStatus(user, params.id), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/redeem', ({ user, body }) => redeem(user, body), { auth: 'member', cors: 'club' }],
   // Clube no portal: regras (dono) e caixa (dono, gerente e caixa).
   ['GET', '/api/settings/club', ({ user }) => clubScreen(user)],
