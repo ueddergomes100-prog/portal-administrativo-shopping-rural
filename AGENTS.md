@@ -262,6 +262,7 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
   ficha. iPhone só recebe com o portal na tela de início. Sair do portal desliga os avisos no aparelho.
   Falha no aviso nunca derruba a ação (fica no log). Novo aviso: use `notify()` no serviço do fluxo.
 
+- **Papel Caixa (`cashier`)**: só vê `#/caixa` e Minha conta. Toda rota nova é negada a ele; libere com `cashier: true`.
 - **Clube (fidelidade)**: `server/services/club.js`, app em `C:\Projetos\Clube Shopping Rural`. Desligado até o dono
   salvar as regras. Leia `docs/CLUBE.md` antes de mexer: saldo só muda dentro de `store.transaction`.
 

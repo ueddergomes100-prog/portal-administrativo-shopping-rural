@@ -4,7 +4,7 @@ Base: `/api`. JSON em ambos os sentidos. Autenticação: `Authorization: Bearer 
 (token da sessão local ou ID token do Firebase). Erros: `{ "error": "mensagem em pt-BR", "details"?: {...} }`
 com status 400 (validação), 401 (sessão), 403 (papel), 404, 409 (conflito), 429 (tentativas), 500.
 
-Fonte: `server/router.js`. Regras: `server/services/*`. Papéis: `owner`, `manager`, `marketing`, `site`.
+Fonte: `server/router.js`. Regras: `server/services/*`. Papéis: `owner`, `manager`, `marketing`, `site`, `cashier` (só as rotas marcadas com `cashier: true`; clube em `docs/CLUBE.md`).
 "Aprovador" = dono ou gerente com `canApprove: true`.
 
 ## Público

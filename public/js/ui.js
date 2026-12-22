@@ -8,6 +8,8 @@ export const attr = esc;
 // Ícones (traço 1.75, estilo Lucide). Sempre decorativos: o texto vizinho dá o sentido.
 // ---------------------------------------------------------------------------
 const PATHS = {
+  gift: 'M20 12v9H4v-9M2 7h20v5H2ZM12 21V7M12 7H7.5a2.5 2.5 0 1 1 2.3-3.5ZM12 7h4.5a2.5 2.5 0 1 0-2.3-3.5Z',
+  till: 'M4 14h16v6H4ZM6 14l1-6h10l1 6M9 8V4h6v4M10 17h4',
   home: 'M3 10.5 12 3l9 7.5M5 9v12h5v-6h4v6h5V9',
   box: 'm3 7.5 9-4.5 9 4.5v9L12 21l-9-4.5ZM3 7.5l9 4.5 9-4.5M12 12v9',
   queue: 'M4 5h4v14H4ZM10 5h4v9h-4ZM16 5h4v5h-4Z',

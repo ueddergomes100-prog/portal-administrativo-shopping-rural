@@ -27,7 +27,8 @@ const PEOPLE = [
   ['owner', 'Carlos Mendes', true],
   ['manager', 'Juliana Prado', true],
   ['marketing', 'Marina Alves', false],
-  ['site', 'Rafael Souza', false]
+  ['site', 'Rafael Souza', false],
+  ['cashier', 'Lúcia Prates', false]
 ];
 
 // [id, sku, nome, categoria, preço, custo, estoque]

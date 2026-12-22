@@ -201,3 +201,15 @@ export function readArtRequest(data) {
     priority: data.artPriority, assigneeId: data.artAssigneeId, briefing: data.artBriefing
   };
 }
+
+// Dinheiro digitado ("1.234,56", "1234,5" ou "1234.56") em centavos, e o caminho de volta. O clube guarda tudo em centavos.
+export function centsFrom(text) {
+  let clean = String(text ?? '').replace(/[^\d.,]/g, '');
+  if (!clean) return null;
+  if (clean.includes(',')) clean = clean.replace(/\./g, '').replace(',', '.');
+  else if (/\.\d{3}$/.test(clean)) clean = clean.replace(/\./g, '');
+  const cents = Math.round(Number(clean) * 100);
+  return Number.isFinite(cents) ? cents : null;
+}
+export const reais = cents => (cents === null || cents === undefined ? '' : (cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+export const brl = cents => `R$ ${reais(cents || 0)}`;

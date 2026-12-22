@@ -35,7 +35,7 @@ import { saveUpload, storageDriver } from './files.js';
 import { withLive, flushLive } from './live.js';
 import { pushConfig, savePushToken, removePushToken, testPush } from './services/push.js';
 import {
-  clubConfig, getClubRules, updateClubRules, signup, login as clubLogin, logout as clubLogout, authenticateMember, memberView, limitByAddress,
+  clubConfig, clubScreen, updateClubRules, receiveCheckout, deskNow, signup, login as clubLogin, logout as clubLogout, authenticateMember, memberView, limitByAddress,
   updateProfile, changePassword, deleteAccount, redeem, receiveSales, findMember, useBalance, undoUse, resetMemberPassword
 } from './services/club.js';
 import { getStore, C } from './store/index.js';
@@ -55,6 +55,7 @@ function originOf(req) {
 
 // [método, padrão, handler, opções]. `:nome` vira parâmetro.
 // auth: 'member' = sócio do clube (app); 'user' (padrão) | 'public' | 'connector' | 'leads' (LEADS_WEBHOOK_TOKEN) | 'store' (STORE_API_TOKEN).
+// cashier: true = o papel Caixa também pode. Sem isso, ele é recusado: o computador do caixa fica à vista de muita gente.
 const routes = [
   ['GET', '/api/health', () => ({ ok: true, backend: config.backend, time: new Date().toISOString() }), { auth: 'public' }],
   // Versão publicada: o app aberto no celular compara com a dele e se atualiza (ver app.js).
@@ -76,12 +77,12 @@ const routes = [
   ['POST', '/api/auth/login', ({ body }) => loginLocal(body), { auth: 'public' }],
   ['POST', '/api/auth/demo', ({ body }) => loginDemo(body), { auth: 'public' }],
   // `workflow` = { split }: "Cada um faz a sua parte" (Ajustes → Equipe) — a tela usa para saber quem prepara.
-  ['GET', '/api/auth/me', async ({ user }) => ({ user: publicUser(user), workflow: await getWorkflow() })],
+  ['GET', '/api/auth/me', async ({ user }) => ({ user: publicUser(user), workflow: await getWorkflow() }), { cashier: true }],
 
   ['GET', '/api/dashboard', ({ user }) => dashboard(user)],
   // Telas ao vivo: { at, changes: { chave: quando } } (server/live.js). Na nuvem o navegador escuta
   // settings/live direto no Firestore; esta rota é para o modo local/demonstração e de reserva.
-  ['GET', '/api/live', async () => ({ live: (await getStore().get(C.settings, 'live')) || { at: null, changes: {} } })],
+  ['GET', '/api/live', async () => ({ live: (await getStore().get(C.settings, 'live')) || { at: null, changes: {} } }), { cashier: true }],
 
   // Avisos no celular (push): ligar/desligar neste aparelho e mandar um teste para si mesmo.
   ['POST', '/api/push/tokens', ({ user, body }) => savePushToken(user, body)],
@@ -90,7 +91,7 @@ const routes = [
 
   ['GET', '/api/users', async ({ user }) => ({ users: await listUsers(user) })],
   ['POST', '/api/users', async ({ user, body }) => ({ user: await createUser(user, body) })],
-  ['PATCH', '/api/users/:id', async ({ user, params, body }) => ({ user: await updateUser(user, params.id, body) })],
+  ['PATCH', '/api/users/:id', async ({ user, params, body }) => ({ user: await updateUser(user, params.id, body) }), { cashier: true }],
 
   // Catálogo (somente leitura; escrita só pelo conector UniPlus)
   ['GET', '/api/products', ({ query, user }) => listProducts(query, user)],
@@ -119,6 +120,8 @@ const routes = [
 
   // Vendas com CPF lidas do UniPlus: viram pontos e cashback de quem é do clube (docs/CLUBE.md).
   ['POST', '/api/connector/uniplus/sales', ({ body }) => receiveSales(body), { auth: 'connector', bodyLimit: 2_000_000 }],
+  // Vendas ABERTAS com CPF: acendem a janela do clube no caixa.
+  ['POST', '/api/connector/uniplus/checkout', ({ body }) => receiveCheckout(body), { auth: 'connector' }],
 
   // Clube (app de fidelidade). O sócio tem sessão própria, separada da equipe do portal.
   ['GET', '/api/club/config', () => clubConfig(), { auth: 'public', cors: 'club' }],
@@ -130,12 +133,13 @@ const routes = [
   ['POST', '/api/club/me/password', ({ user, body }) => changePassword(user, body), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/me/delete', ({ user, body }) => deleteAccount(user, body), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/redeem', ({ user, body }) => redeem(user, body), { auth: 'member', cors: 'club' }],
-  // Clube no portal: regras (dono) e balcão (dono e gerente).
-  ['GET', '/api/settings/club', async ({ user }) => { requireRole(user, ['owner', 'manager']); return { rules: await getClubRules() }; }],
+  // Clube no portal: regras (dono) e caixa (dono, gerente e caixa).
+  ['GET', '/api/settings/club', ({ user }) => clubScreen(user)],
   ['PUT', '/api/settings/club', async ({ user, body }) => ({ rules: await updateClubRules(user, body) })],
-  ['POST', '/api/club/desk/find', ({ user, body }) => findMember(user, body)],
-  ['POST', '/api/club/desk/use', ({ user, body }) => useBalance(user, body)],
-  ['POST', '/api/club/desk/uses/:id/undo', ({ user, params }) => undoUse(user, params.id)],
+  ['GET', '/api/club/desk/now', ({ user }) => deskNow(user), { cashier: true }],
+  ['POST', '/api/club/desk/find', ({ user, body }) => findMember(user, body), { cashier: true }],
+  ['POST', '/api/club/desk/use', ({ user, body }) => useBalance(user, body), { cashier: true }],
+  ['POST', '/api/club/desk/uses/:id/undo', ({ user, params }) => undoUse(user, params.id), { cashier: true }],
   ['POST', '/api/club/desk/members/:id/password', ({ user, params }) => resetMemberPassword(user, params.id)],
 
   // Fila de publicação
@@ -290,7 +294,7 @@ const routes = [
 // Compila "/api/:entity(a|b)/:id" em regex com grupos nomeados.
 const compiled = routes.map(([method, pattern, handler, options = {}]) => {
   const source = pattern.replace(/:(\w+)(\([^)]+\))?/g, (_, name, group) => `(?<${name}>${group ? group.slice(1, -1) : '[^/]+'})`);
-  return { method, regex: new RegExp(`^${source}/?$`), handler, auth: options.auth || 'user', cors: options.cors, bodyLimit: options.bodyLimit, cache: options.cache };
+  return { method, regex: new RegExp(`^${source}/?$`), handler, auth: options.auth || 'user', cors: options.cors, cashier: !!options.cashier, bodyLimit: options.bodyLimit, cache: options.cache };
 });
 
 // Token de ferramentas externas: cabeçalho Authorization: Bearer <token> (ou ?token=<token> para leads).
@@ -341,6 +345,7 @@ async function handleRequest(req, res, pathname, searchParams) {
     const query = Object.fromEntries(searchParams);
     let user = null;
     if (route.auth === 'user') user = await authenticate(req);
+    if (user?.role === 'cashier' && !route.cashier) throw forbidden('O acesso do caixa é só para a janela do clube.');
     if (route.auth === 'member') user = await authenticateMember(req);
     if (route.auth === 'connector') user = authenticateConnector(req);
     if (route.auth === 'leads') checkToken(req, query, config.leadsWebhookToken, 'LEADS_WEBHOOK_TOKEN');

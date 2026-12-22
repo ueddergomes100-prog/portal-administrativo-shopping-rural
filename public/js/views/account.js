@@ -34,7 +34,7 @@ export default {
 
   render({ user, config }) {
     return `${pageHead({ title: 'Minha conta', lead: `${ROLES[user.role]?.label}: ${ROLES[user.role]?.description}` })}
-    ${pushPanel(config)}
+    ${user.role === 'cashier' ? '' : pushPanel(config)}
     <div class="grid-2">
       <section class="panel"><div class="panel-head"><h2>Seus dados</h2></div>
         <form data-form="profile" class="form-grid">

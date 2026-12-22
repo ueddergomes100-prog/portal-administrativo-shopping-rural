@@ -73,9 +73,15 @@ Diga como se ligam (qual coluna une cabeçalho, itens e pagamentos).
 8. Em que momento o caixa digita o CPF: no começo da venda ou só na hora de pagar?
 
 ## 5. Me entregar
-- O SQL de UMA consulta só leitura que devolve as vendas finalizadas com CPF a partir de um ponto
-  (id ou data), já unindo cabeçalho + itens + desconto, limitada a 200 vendas por vez.
-- Não implemente nada no conector ainda. Eu reviso antes.
+- O arquivo connector/consultas/vendas.sql: UM SELECT com as vendas FECHADAS (e as canceladas) com CPF
+  a partir de $1 (data e hora), em ordem de "at", LIMIT 200, com as colunas:
+    id, at (com fuso), cpf, status ('finalizada' ou 'cancelada'), total (líquido), discount,
+    items (JSON: [{ "sku", "qty", "total" }], total do item já com o desconto dele)
+- Se a pergunta 7 deu certo, o arquivo connector/consultas/vendas-abertas.sql: UM SELECT com as vendas
+  ABERTAS agora que já têm CPF: id (o mesmo da venda depois de fechada, se for igual), pdv, cpf, total.
+- Eu coloco UNIPLUS_DB_URL no .env (usuário só leitura). Depois rode "npm install" e
+  "npm run vendas:testar": ele só lê, mostra o CPF escondido e diz o que acertar. Me mostre o resultado.
+- Não mude o código do conector. Eu reviso as consultas antes de religar.
 ```
 
 ## Como o caixa fica sabendo que o CPF tem benefício
@@ -86,9 +92,9 @@ clube**: num cantinho da tela do computador do caixa ou num tablet ao lado. Ela 
 1. O caixa digita o CPF no UniPlus, como sempre.
 2. O conector, lendo o banco a cada 2 ou 3 segundos, vê a **venda aberta** com aquele CPF
    (depende da pergunta 7 do roteiro) e avisa o portal.
-3. Se o CPF é do clube, a janela acende, com bipe: "**João é do clube. Tem R$ 22,40 para usar**
+3. Se o CPF é do clube, a janela acende: "**João é do clube. Tem R$ 22,40 para usar**
    (vale R$ 10 + cashback R$ 12,40; compra mínima R$ 100)". Se não é, ela não faz nada.
-4. Na mesma hora o celular do cliente recebe: "Você está no caixa da Shopping Rural. Tem R$ 22,40
+4. (Ainda não feito) Na mesma hora o celular do cliente recebe: "Você está no caixa da Shopping Rural. Tem R$ 22,40
    para usar: peça ao caixa." Assim os dois ficam sabendo.
 5. O caixa dá o desconto comum no UniPlus e toca em "Desconto dado" na janela. Depois o portal
    confere lendo a venda fechada.
@@ -101,23 +107,23 @@ Quanto menos coisa o caixa precisar fazer, melhor. Por isso o **preço de sócio
 viram **cashback que volta sozinho** (nada a fazer no caixa). O caixa só age quando o cliente tem
 saldo para usar, e a janela avisa.
 
-## Depois: o que o conector manda ao portal
+## O que o conector manda ao portal
 
-Quando a consulta estiver validada, o conector (`connector/uniplus-sync.js`) ganha uma segunda
-leitura, a cada poucos minutos, e manda ao portal **só as vendas com CPF**:
+`connector/vendas.js` (já pronto, desligado até existirem `UNIPLUS_DB_URL` e as consultas) lê as vendas
+fechadas a cada minuto e as abertas a cada 3 segundos, e manda **só as que têm CPF**. De hora em hora relê
+os últimos 3 dias, para pegar cancelamento e devolução. Feito para PostgreSQL; outro banco pede outra conexão.
 
 ```json
 POST /api/connector/uniplus/sales   (Authorization: Bearer CONNECTOR_TOKEN)
 {
-  "since": "<id ou data da última venda lida>",
   "sales": [
     {
       "id": "<id da venda no UniPlus>",
       "at": "2026-12-02T14:32:00-03:00",
       "cpf": "12345678900",
       "status": "finalizada | cancelada",
-      "gross": 120.00, "discount": 10.00, "total": 110.00,
-      "items": [{ "sku": "14926", "qty": 2, "unitPrice": 68.00, "discount": 0, "total": 136.00 }]
+      "discount": 10.00, "total": 110.00,
+      "items": [{ "sku": "14926", "qty": 2, "total": 120.00 }]
     }
   ]
 }
@@ -127,4 +133,4 @@ POST /api/connector/uniplus/sales   (Authorization: Bearer CONNECTOR_TOKEN)
   quem não é sócio não fica guardado).
 - A mesma venda pode chegar duas vezes (mesmo `id`): o portal não credita em dobro.
 - Venda cancelada depois tira os pontos, o cashback e os números que ela deu.
-- O desconto da venda é comparado com os códigos usados na tela **Balcão**, para conferir os vales.
+- O desconto da venda é comparado com o que o caixa marcou em **Caixa do clube**, para conferir os vales.

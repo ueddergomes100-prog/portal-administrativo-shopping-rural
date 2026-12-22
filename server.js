@@ -19,7 +19,7 @@ const TYPES = {
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
-  'X-Frame-Options': 'DENY'
+  'X-Frame-Options': 'SAMEORIGIN' // a janela do caixa que fica sempre na frente abre o próprio portal dentro dela
 };
 
 function serveStatic(req, res, pathname) {

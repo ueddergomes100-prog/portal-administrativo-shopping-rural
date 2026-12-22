@@ -14,6 +14,8 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
     function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().active == true; }
+    // O papel Caixa só escuta settings/live (as telas ao vivo); o resto ele recebe pela API, já filtrado.
+    function staff() { return active() && me().role in ['owner', 'manager', 'marketing', 'site']; }
     function managesOperation() { return active() && me().role in ['owner', 'manager']; }
 
     // Cada pessoa lê o próprio cadastro; dono e gerente leem a equipe.
@@ -22,16 +24,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    match /products/{id} { allow read: if active(); allow write: if false; }
-    match /publicationQueue/{id} { allow read: if active(); allow write: if false; }
-    match /campaigns/{id} { allow read: if active(); allow write: if false; }
-    match /promotions/{id} { allow read: if active(); allow write: if false; }
-    match /artRequests/{id} { allow read: if active(); allow write: if false; }
-    match /leads/{id} { allow read: if active(); allow write: if false; }
-    match /orders/{id} { allow read: if active(); allow write: if false; }
+    match /products/{id} { allow read: if staff(); allow write: if false; }
+    match /publicationQueue/{id} { allow read: if staff(); allow write: if false; }
+    match /campaigns/{id} { allow read: if staff(); allow write: if false; }
+    match /promotions/{id} { allow read: if staff(); allow write: if false; }
+    match /artRequests/{id} { allow read: if staff(); allow write: if false; }
+    match /leads/{id} { allow read: if staff(); allow write: if false; }
+    match /orders/{id} { allow read: if staff(); allow write: if false; }
     match /integrations/{id} { allow read: if managesOperation(); allow write: if false; }
-    match /settings/{id} { allow read: if active(); allow write: if false; }
-    match /metrics/{id} { allow read: if active(); allow write: if false; }
+    match /settings/{id} { allow read: if staff() || (id == 'live' && active()); allow write: if false; }
+    match /metrics/{id} { allow read: if staff(); allow write: if false; }
     match /audit/{id} { allow read: if managesOperation(); allow write: if false; }
 
     // Qualquer coleção não listada acima fica fechada.

@@ -14,6 +14,7 @@
 //      instalar como tarefa do Windows: scripts/instalar-conector.ps1
 import { config } from '../server/config.js';
 import { fetchUniplusCatalog, syncUniplusOnce, diffCatalog, productKey } from '../server/integrations/uniplus.js';
+import { startSales } from './vendas.js';
 
 const once = process.argv.includes('--once');
 // No conector em produção, PORTAL_PUBLIC_URL vem da configuração da Vercel.
@@ -98,4 +99,9 @@ if (portalUrl && !config.connectorToken) {
 }
 console.log(`[conector] ${stamp()} — UniPlus ${config.uniplus.apiUrl} → ${portalUrl || 'armazenamento ' + config.backend}, a cada ${config.uniplus.syncSeconds}s`);
 await tick();
-if (!once) setInterval(tick, config.uniplus.syncSeconds * 1000);
+if (!once) {
+  setInterval(tick, config.uniplus.syncSeconds * 1000);
+  // Clube: vendas com CPF. Um problema aqui (banco, consulta) nunca pode parar o estoque.
+  if (portalUrl) startSales({ databaseUrl: process.env.UNIPLUS_DB_URL, portalUrl, token: config.connectorToken, dataDir: config.dataDir })
+    .catch(error => console.error(`[clube] vendas desligadas: ${error.message}`));
+}

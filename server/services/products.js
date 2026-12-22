@@ -18,6 +18,12 @@ async function allProducts() {
   return items;
 }
 
+// Preço de agora no UniPlus de alguns códigos: { código: preço }.
+export async function pricesOf(skus) {
+  const wanted = new Set(skus.map(String));
+  return wanted.size ? Object.fromEntries((await allProducts()).filter(p => wanted.has(String(p.sku)) && p.basePrice > 0).map(p => [String(p.sku), p.basePrice])) : {};
+}
+
 // Custo de compra só aparece para dono e gerente.
 export const seesCost = user => ['owner', 'manager'].includes(user?.role);
 export function forUser(product, user) {

@@ -28,17 +28,21 @@ import shippingView from './views/shipping.js';
 import shopeeSheetView from './views/shopee-sheet.js';
 import categoriesView from './views/categories.js';
 import siteCampaignView from './views/site-campaign.js';
+import clubDeskView from './views/club-desk.js';
+import clubRulesView from './views/club-rules.js';
 
-const VIEWS = [dashboard, products, queue, promotions, orders, agenda, campaigns, arts, leads, media, channelsView, integrations, team, historyView, account, settingsHub, catalogGrid, shippingView, categoriesView, siteCampaignView, shopeeSheetView];
+const VIEWS = [dashboard, products, queue, promotions, orders, agenda, campaigns, arts, leads, media, channelsView, integrations, team, historyView, account, settingsHub, catalogGrid, shippingView, categoriesView, siteCampaignView, shopeeSheetView, clubDeskView, clubRulesView];
 const BY_ID = Object.fromEntries(VIEWS.map(v => [v.id, v]));
 
 // Menu de cada papel: só o que a pessoa usa no dia a dia. O resto fica em "Ajustes" (e continua
 // acessível pelos links das telas). Poucas opções, com nomes do dia a dia, para ninguém se perder.
 const DAILY = ['inicio', 'produtos', 'fila', 'pedidos', 'promocoes'];
 const PROMO = ['agenda', 'campanhas', 'artes', 'leads', 'midia'];
+const CLUB = ['caixa', 'clube'];
 const MENU = {
-  owner: [['Dia a dia', DAILY], ['Divulgação', PROMO]],
-  manager: [['Dia a dia', DAILY], ['Divulgação', PROMO]],
+  owner: [['Dia a dia', DAILY], ['Clube Shopping Rural', CLUB], ['Divulgação', PROMO]],
+  manager: [['Dia a dia', DAILY], ['Clube Shopping Rural', CLUB], ['Divulgação', PROMO]],
+  cashier: [['No caixa', ['caixa', 'conta']]],
   marketing: [['Dia a dia', ['inicio', 'artes', 'agenda']], ['Divulgação', ['campanhas', 'promocoes', 'leads', 'midia']]],
   site: [['Dia a dia', ['inicio', 'fila', 'planilha-shopee', 'pedidos', 'artes']], ['Para consultar', ['produtos', 'promocoes', 'agenda']]]
 };
@@ -50,6 +54,9 @@ function applyTextSize(big) {
   document.querySelectorAll('[data-action=text-size]').forEach(b => b.setAttribute('aria-pressed', String(big)));
 }
 try { applyTextSize(localStorage.getItem(TEXT_KEY) === '1'); } catch {}
+
+// Janela pequena do caixa (#/caixa › "Deixar sempre na frente"): só o conteúdo, sem menu.
+document.documentElement.classList.toggle('mini', new URLSearchParams(location.search).has('mini'));
 
 const app = {
   config: null,
@@ -122,7 +129,11 @@ export function navigate(hash, { replace = false } = {}) {
   if (replace) onRoute();
 }
 
+// O Caixa só usa a janela do clube e a própria conta (o servidor recusa o resto).
+const CASHIER_VIEWS = ['caixa', 'conta'];
+const homeOf = () => (app.user.role === 'cashier' ? 'caixa' : 'inicio');
 function allowed(view) {
+  if (app.user.role === 'cashier') return CASHIER_VIEWS.includes(view.id);
   return !view.roles || view.roles.includes(app.user.role);
 }
 
@@ -131,7 +142,7 @@ async function onRoute() {
   if (!app.user) return; // ainda na tela de entrada
   const next = parseHash();
   const view = BY_ID[next.name];
-  if (!allowed(view)) return navigate('inicio', { replace: true });
+  if (!allowed(view)) return navigate(homeOf(), { replace: true });
   const sameView = next.name === app.route.name && app.data !== null && JSON.stringify(next.query) === JSON.stringify(app.route.query);
   app.route = next;
   paintNav();
@@ -192,6 +203,8 @@ async function refresh({ scrollTop = false, preserveFocus } = {}) {
       main.classList.remove('is-entering');
       void main.offsetWidth;
       main.classList.add('is-entering');
+      // Terminou de entrar: sem isto, cada pedaço atualizado depois (telas ao vivo) piscaria de novo.
+      setTimeout(() => { if (seq === renderSeq) main.classList.remove('is-entering'); }, 1200);
     }
   } catch (error) {
     if (seq !== renderSeq) return;
@@ -249,7 +262,7 @@ function paintNav() {
   nav.innerHTML = (MENU[app.user.role] || MENU.owner).map(([label, ids]) => {
     const items = ids.map(id => BY_ID[id]).filter(v => v && allowed(v));
     return items.length ? `<div class="nav-group"><p class="nav-label">${label}</p>${items.map(link).join('')}</div>` : '';
-  }).join('') + `<div class="nav-group">${link(settingsHub)}</div>`;
+  }).join('') + (allowed(settingsHub) ? `<div class="nav-group">${link(settingsHub)}</div>` : '');
   const u = app.user;
   document.getElementById('userChip').innerHTML = `<span class="avatar" aria-hidden="true">${esc(initials(u.name))}</span><span class="user-meta"><strong>${esc(u.name)}</strong><small>${esc(ROLES[u.role]?.label || u.role)}${u.role === 'manager' && u.canApprove ? ' · aprova' : ''}</small></span>`;
   document.getElementById('envLabel').textContent = app.config.demo ? 'Demonstração' : app.config.backend === 'local' ? 'Servidor da loja' : 'Nuvem · Firebase';
@@ -258,6 +271,7 @@ function paintNav() {
 }
 
 async function refreshBadges() {
+  if (app.user?.role === 'cashier') return;
   try {
     const data = await get('/dashboard');
     app.todoCount = data.todo.length;
@@ -282,7 +296,8 @@ const LIVE = {
   campanhas: ['campaigns', 'promotions', 'artRequests'],
   artes: ['artRequests', 'campaigns', 'promotions'],
   leads: ['leads'],
-  equipe: ['users', 'settings:workflow']
+  equipe: ['users', 'settings:workflow'],
+  caixa: ['clubCheckout']
 };
 const BADGE_KEYS = LIVE.inicio;               // o número do "Início" no menu
 const SESSION_KEYS = ['users', 'settings:workflow']; // papel da pessoa e "Cada um faz a sua parte"
@@ -369,9 +384,10 @@ const TABS = {
   owner: ['inicio', 'produtos', 'fila', 'agenda'],
   manager: ['inicio', 'produtos', 'fila', 'agenda'],
   marketing: ['inicio', 'artes', 'campanhas', 'agenda'],
-  site: ['inicio', 'fila', 'pedidos', 'artes']
+  site: ['inicio', 'fila', 'pedidos', 'artes'],
+  cashier: ['caixa', 'conta']
 };
-const SHORT = { inicio: 'Início', produtos: 'Produtos', fila: 'Anúncios', agenda: 'Agenda', artes: 'Artes', campanhas: 'Campanhas', pedidos: 'Pedidos' };
+const SHORT = { inicio: 'Início', produtos: 'Produtos', fila: 'Anúncios', agenda: 'Agenda', artes: 'Artes', campanhas: 'Campanhas', pedidos: 'Pedidos', caixa: 'Caixa', conta: 'Conta' };
 function paintTabbar() {
   const ids = (TABS[app.user.role] || TABS.owner).filter(id => BY_ID[id] && allowed(BY_ID[id]));
   document.getElementById('tabbar').innerHTML = ids.map(id => {
@@ -564,7 +580,7 @@ async function start() {
     startLive(app.config, { onChange: onLiveChange, isActive: () => !!app.user });
     listenForPushClicks(hash => { if (hash && hash !== location.hash) location.hash = hash; });
   }
-  refreshPush(app.config);
+  if (app.user.role !== 'cashier') refreshPush(app.config);
 }
 
 // Versão nova publicada: o app na tela inicial do celular não tem botão de recarregar e fica dias

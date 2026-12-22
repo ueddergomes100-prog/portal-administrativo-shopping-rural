@@ -5,7 +5,7 @@ import { ROLES } from '../../shared/domain.js';
 
 // Demonstração: escolher o papel e entrar, sem senha (dados fictícios).
 function renderDemoLogin(root, { message, onSignedIn }) {
-  const people = [['owner', 'Carlos Mendes'], ['manager', 'Juliana Prado'], ['marketing', 'Marina Alves'], ['site', 'Rafael Souza']];
+  const people = [['owner', 'Carlos Mendes'], ['manager', 'Juliana Prado'], ['marketing', 'Marina Alves'], ['site', 'Rafael Souza'], ['cashier', 'Lúcia Prates']];
   root.innerHTML = `
   <div class="login-wrap is-demo">
     <section class="login-brand" aria-hidden="true">
