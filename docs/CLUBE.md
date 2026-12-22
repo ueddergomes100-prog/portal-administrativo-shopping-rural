@@ -63,4 +63,5 @@ legais. O app de iPhone monta na nuvem sem erro (simulador; ainda sem assinatura
 (`server/live.js`), só `clubCheckout` avisa.
 
 `CLUB_ALLOWED_ORIGINS`: endereço da versão que abre no navegador (os do app instalado já estão liberados).
+`CLUB_INVITE`: código do link de convite (`https://…/?convite=CÓDIGO`), que cadastra com o clube fechado. Apagar depois dos testes.
 Demonstração: CPF 529.982.247-25, senha `clube-demo`.

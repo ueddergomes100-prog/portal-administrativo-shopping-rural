@@ -128,7 +128,9 @@ export const config = {
 
   // Clube (app de fidelidade): de onde o app chama a API. As duas primeiras são o próprio app no iPhone e no
   // Android; CLUB_ALLOWED_ORIGINS acrescenta o endereço da versão que abre no navegador.
+  // CLUB_INVITE: código do link de convite (?convite=…), que cadastra com o clube ainda fechado. Vazio = desligado.
   club: {
+    invite: env('CLUB_INVITE'),
     allowedOrigins: ['capacitor://localhost', 'https://localhost', ...env('CLUB_ALLOWED_ORIGINS').split(',').map(s => s.trim()).filter(Boolean)]
   },
 

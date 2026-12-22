@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { getStore, C } from '../store/index.js';
 import { audit } from '../audit.js';
 import { hashPassword, verifyPassword, requireRole } from '../auth.js';
+import { config } from '../config.js';
 import { HttpError, badRequest, conflict, forbidden, notFound, unauthorized, clean } from '../http.js';
 import { DEFAULT_CLUB, OFFER_GROUPS, cashbackFor, maskCpf, onlyDigits, pointsFor, toCents, validCpf } from '../../public/shared/club.js';
 import { todayInSaoPaulo } from '../../public/shared/domain.js';
@@ -175,8 +176,14 @@ async function openSession(memberId, version) {
   return token;
 }
 
+// Convite de teste: só vale se tiver 16 letras ou mais, para ninguém acertar no chute.
+function invited(code) {
+  const sha = v => crypto.createHash('sha256').update(String(v ?? '')).digest();
+  return config.club.invite.length >= 16 && crypto.timingSafeEqual(sha(code), sha(config.club.invite));
+}
+
 export async function signup(input) {
-  if (!(await getClubRules()).enabled) throw forbidden('O clube ainda não abriu os cadastros. Volte em breve.');
+  if (!invited(input.invite) && !(await getClubRules()).enabled) throw forbidden('O clube ainda não abriu os cadastros. Volte em breve.');
   const cpf = onlyDigits(input.cpf);
   if (!validCpf(cpf)) throw badRequest('Confira o CPF: algum número está errado.');
   const name = clean.text(input.name, { max: 120, required: true, label: 'O nome' });

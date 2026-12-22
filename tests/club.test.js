@@ -12,6 +12,7 @@ process.env.UNIPLUS_API_URL = '';
 
 const { getStore, C } = await import('../server/store/index.js');
 const club = await import('../server/services/club.js');
+const { config } = await import('../server/config.js');
 const { validCpf, formatCpf, cashbackFor, DEFAULT_CLUB } = await import('../public/shared/club.js');
 
 const owner = { id: 'dono', name: 'Dono', role: 'owner' };
@@ -139,3 +140,14 @@ test('apagar a conta: some tudo da pessoa e o registro do caixa fica sem nome', 
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('link de convite cadastra com o clube fechado', async () => {
+  const { updatedAt, updatedBy, ...now } = await club.getClubRules();
+  await club.updateClubRules(owner, { ...now, enabled: false });
+  const join = invite => club.signup({ ...person(), cpf: '39053344705', invite });
+  await assert.rejects(() => join(''), /ainda não abriu/, 'sem convite configurado');
+  config.club.invite = 'convite-de-teste-123';
+  await assert.rejects(() => join('errado'), /ainda não abriu/);
+  assert.ok((await join('convite-de-teste-123')).token);
+  config.club.invite = '';
+});
