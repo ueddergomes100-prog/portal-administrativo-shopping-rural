@@ -5,7 +5,8 @@ o app só mostra. O UniPlus é **só lido**. Leitura das vendas: `docs/CLUBE_LEI
 
 **Situação em 22/12/2026:** servidor e app prontos e testados com dados de exemplo. **Desligado** até o dono salvar
 as regras (`enabled`). Os valores de `DEFAULT_CLUB` são ponto de partida, não decisão da loja. Telas do portal, janela
-do caixa e leitura das vendas prontas. Faltam: as duas consultas do UniPlus (roteiro na loja), regras do dono e textos
+do caixa e leitura das vendas prontas. A consulta das vendas fechadas existe; faltam: rodá-la na loja, o teste da venda
+aberta no caixa (docs/CLUBE_LEITURA_VENDAS.md), regras do dono e textos
 legais. O app de iPhone monta na nuvem sem erro (simulador; ainda sem assinatura da Apple).
 
 ## Peças

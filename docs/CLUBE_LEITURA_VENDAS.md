@@ -84,6 +84,24 @@ Diga como se ligam (qual coluna une cabeçalho, itens e pagamentos).
 - Não mude o código do conector. Eu reviso as consultas antes de religar.
 ```
 
+## O que já se sabe (22/12/2026, lido no banco da loja, só leitura)
+
+- PostgreSQL, banco `unico`, o mesmo da API de produtos (porta 3001). No pgAdmin daquele computador, os dois
+  servidores cadastrados são da **Brasil Bag** (outra empresa): não servem. O endereço certo está no `.env` da API.
+- Venda: `operacao` (`tipo = 1`). Itens: `item` (`idoperacao`; `produto` = código da API; `precoliquido` = total do
+  item). Pagamentos: `pagamento`. Clientes: `entidade` (`operacao.cliente = entidade.codigo`).
+- CPF digitado no caixa: `operacao.consumidorcpfcnpj`, só números (pode ser CNPJ). No cadastro, `entidade.cnpjcpf`, com pontos.
+- Finalizada: `cancelado = 0` e `statusnfce = 1`. Cancelada: `cancelado = 1` ou `statusnfce = 4`, na mesma linha, com `canceladodata`.
+- Devolução é outro documento: `devolucao` (`origem = 35`, `idorigem = operacao.id`; status 0 aberta, 3 cancelada; 5 é a
+  mais comum, com nota, sem descrição no banco) e `devolucaoitem` (`idoperacaoitem = item.id`).
+- Em 30 dias: 7.667 vendas (256 por dia), 2.351 com CPF (31%); 66 devoluções, 39 de venda com CPF.
+- São 3 caixas. A venda fechada chegou ao banco em menos de 40 s (uma medida só). O relógio do caixa 1 está uns 5 min adiantado.
+- Não há índice por data em `operacao`: consulta por data passa por todas as vendas (quase 3 s). Por isso o corte pela chave.
+- **Venda em andamento: ainda não se sabe.** Nenhuma apareceu numa olhada, e a configuração dos caixas cita um banco
+  próprio em cada um (`BaseLocal`), sinal de que só a fechada chega ao servidor. Falta o teste com o caixa (pergunta 7).
+- `connector/consultas/vendas.sql` está pronta e testada num banco local com 400 mil vendas. A versão anterior, sem o corte
+  e sem as devoluções, foi conferida no banco da loja (148 vendas de 3 dias, sem diferença). **Falta rodar a final lá.**
+
 ## Como o caixa fica sabendo que o CPF tem benefício
 
 O caixa trabalha no UniPlus, e o UniPlus não sabe do clube. Por isso fica no caixa uma **janela do
@@ -111,7 +129,7 @@ saldo para usar, e a janela avisa.
 
 `connector/vendas.js` (já pronto, desligado até existirem `UNIPLUS_DB_URL` e as consultas) lê as vendas
 fechadas a cada minuto e as abertas a cada 3 segundos, e manda **só as que têm CPF**. De hora em hora relê
-os últimos 3 dias, para pegar cancelamento e devolução. Feito para PostgreSQL; outro banco pede outra conexão.
+os últimos 10 dias, para pegar devolução. Feito para PostgreSQL; outro banco pede outra conexão.
 
 ```json
 POST /api/connector/uniplus/sales   (Authorization: Bearer CONNECTOR_TOKEN)

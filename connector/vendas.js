@@ -18,8 +18,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PAGE = 200;
 const HOUR = 3600_000;
-const OVERLAP = 10 * 60_000;      // relê os últimos 10 min: venda que demorou a ser gravada não se perde
-const RECHECK_DAYS = 3;           // e, a cada hora, os últimos 3 dias: cancelamento e devolução
+const OVERLAP = 30 * 60_000;      // relê os últimos 30 min: venda que demorou a ser gravada não se perde, nem a de um
+                                  // caixa com o relógio certo quando outro está adiantado (na loja, um está uns 5 min)
+const RECHECK_DAYS = 10;          // e, a cada hora, os últimos 10 dias: devolução
 const digits = v => String(v ?? '').replace(/\D/g, '');
 
 // Barra qualquer coisa que não seja uma consulta só. (A transação READ ONLY já impede gravar; isto evita engano.)
