@@ -20,7 +20,7 @@ const sameDay = iso => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'Am
 const first = name => String(name || '').split(' ')[0];
 
 function clear(state) {
-  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf', 'order']) delete state[key];
+  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf', 'order', 'canceled']) delete state[key];
 }
 function choose(state, sale) {
   clear(state);
@@ -63,6 +63,8 @@ function useBox(state, cashbackMin) {
     ${button('Desconto dado', { type: 'submit', variant: 'primary big block', icon: 'check', disabled: !c.discount })}`;
 }
 
+const canceledNote = state => (state.canceled ? notice('Este pedido foi cancelado no UniPlus. Se o cliente fizer outra compra, toque em <strong>Outro cliente</strong>.', 'warn') : '');
+
 function lookPanel({ state, data }) {
   const { member } = state;
   const has = [...member.vouchers.map(v => `vale de ${brl(v.value)}`), ...(member.cashback > 0 ? [`cashback de ${brl(member.cashback)}`] : [])];
@@ -70,6 +72,7 @@ function lookPanel({ state, data }) {
     <div class="desk-who"><h2>${esc(member.name)}</h2>
       ${button('Outro cliente', { action: 'desk-next', variant: 'ghost small' })}
       <p>É do clube · <span>CPF ${esc(member.cpf)}</span> · <span>${num(member.points)} pontos</span></p></div>
+    ${canceledNote(state)}
     <p class="desk-nothing">${has.length ? `Tem para usar: ${has.join(', ')}.` : 'Sem vale nem cashback para usar agora.'}</p>
     <div class="desk-foot">${notice('Seu acesso é só para consulta. Quem dá o desconto é o caixa, o gerente ou o dono.', 'info')}</div>
   </section>`;
@@ -89,12 +92,12 @@ function memberPanel(ctx) {
     <div class="desk-who"><h2>${esc(member.name)}</h2>
       ${button('Outro cliente', { action: 'desk-next', variant: 'ghost small' })}
       <p>É do clube · <span>CPF ${esc(member.cpf)}</span> · <span>${num(member.points)} pontos</span></p></div>
-    <form data-form="desk-use" novalidate>
+    ${state.canceled ? canceledNote(state) : `<form data-form="desk-use" novalidate>
       <div class="field desk-money"><label for="desk-purchase">Valor da compra</label>
         <div class="money-in"><span aria-hidden="true">R$</span><input id="desk-purchase" inputmode="decimal" autocomplete="off" data-input="desk-purchase" value="${esc(state.purchase || '')}"></div></div>
       <div data-use-box>${useBox(state, data.cashbackMinPurchase)}</div>
       <div class="form-error" aria-live="polite"></div>
-    </form>
+    </form>`}
     ${!isManager(user) ? '' : `<div class="desk-foot">${button('Cliente esqueceu a senha do app', { action: 'desk-password', variant: 'ghost small', icon: 'lock' })}</div>`}
   </section>`;
 }
@@ -114,32 +117,38 @@ function findPanel(ctx) {
 }
 
 // Um pedido só aparece direto. Com mais de um, a lista fica recolhida numa linha, para não tomar a tela do caixa;
-// aberta, cada cliente aparece uma vez, com os pedidos dele dentro.
+// aberta, cada cliente aparece uma vez, com os pedidos dele dentro. Pedido cancelado fica à vista, sem toque.
 function tills(ctx) {
   const waiting = ctx.data.open.filter(o => !o.done && o.saleId !== ctx.state.saleId);
   if (!waiting.length) return '';
   const balance = m => m.cashback + m.vouchers.reduce((sum, v) => sum + v.value, 0);
   const has = m => (balance(m) ? tag(`Tem ${brl(balance(m))}`, 'ok') : '');
+  const canceled = tag('Cancelado', 'danger');
   const detail = o => (o.order ? `Pedido ${esc(o.order)}${o.total ? ` · ${brl(o.total)}` : ''}` : o.pdv ? `Caixa ${esc(o.pdv)}` : 'Compra aberta');
-  const pick = (o, inside) => `<button type="button" class="${inside}" data-action="desk-open" data-id="${esc(o.saleId)}">`;
-  const row = o => `${pick(o, 'desk-till')}<span><strong>${esc(o.member.name)}</strong><small>${detail(o)}</small></span>${has(o.member)}</button>`;
-  if (waiting.length === 1) return `<div class="desk-tills"><p>${ctx.state.member ? 'Outro sócio na loja' : 'Sócio na loja agora. Toque no nome quando ele chegar no caixa.'}</p>${row(waiting[0])}</div>`;
+  const pick = (o, css, inside) => (o.canceled ? `<div class="${css} is-canceled">${inside}${canceled}</div>` : `<button type="button" class="${css}" data-action="desk-open" data-id="${esc(o.saleId)}">${inside}${css === 'desk-till' ? has(o.member) : ''}</button>`);
+  const row = o => pick(o, 'desk-till', `<span><strong>${esc(o.member.name)}</strong><small>${detail(o)}</small></span>`);
+  if (waiting.length === 1) return `<div class="desk-tills"><p>${waiting[0].canceled ? 'Pedido cancelado no UniPlus' : ctx.state.member ? 'Outro sócio na loja' : 'Sócio na loja agora. Toque no nome quando ele chegar no caixa.'}</p>${row(waiting[0])}</div>`;
 
   const byPerson = new Map();
   for (const o of waiting) byPerson.set(o.member.id, [...(byPerson.get(o.member.id) || []), o]);
   const people = [...byPerson.values()];
-  const names = people.slice(0, 2).map(([o]) => esc(first(o.member.name)));
-  const total = people.length + ctx.data.more;
-  const rest = total - names.length;
-  const title = total === 1 ? `${names[0]} tem ${waiting.length} pedidos` : `${total} ${ctx.state.member ? 'outros sócios' : 'sócios'} na loja agora`;
-  const who = total === 1 ? 'Toque para escolher o pedido' : rest ? `${names.join(', ')} e mais ${rest}` : names.join(' e ');
-  const lucky = people.filter(([o]) => balance(o.member)).length;
+  const here = people.filter(list => list.some(o => !o.canceled)); // só com pedido cancelado, não conta como "na loja"
+  const off = waiting.filter(o => o.canceled).length;
+  const offText = `${off} ${off === 1 ? 'pedido cancelado' : 'pedidos cancelados'}`;
+  const shown = here.length ? here : people;
+  const names = shown.slice(0, 2).map(([o]) => esc(first(o.member.name)));
+  const total = here.length + ctx.data.more;
+  const rest = (here.length ? total : people.length) - names.length;
+  const orders = here.length === 1 ? here[0].filter(o => !o.canceled).length : 0;
+  const title = !total ? offText : total > 1 ? `${total} ${ctx.state.member ? 'outros sócios' : 'sócios'} na loja agora` : orders > 1 ? `${names[0]} tem ${orders} pedidos` : `${names[0]} está na loja`;
+  const who = [total === 1 ? (orders > 1 ? 'Toque para escolher o pedido' : '') : rest ? `${names.join(', ')} e mais ${rest}` : names.join(' e '), total && off ? offText : ''].filter(Boolean).join(' · ');
+  const lucky = here.filter(([o]) => balance(o.member)).length;
   const open = !!ctx.state.tillsOpen;
   return `<div class="desk-tills">
     <button type="button" class="desk-till desk-more" id="desk-more" data-action="desk-more" aria-expanded="${open}" aria-controls="desk-list">
       <span><strong>${title}</strong><small>${who}</small></span>${lucky ? tag(`${lucky} com desconto`, 'ok') : ''}<i aria-hidden="true"></i></button>
     <div class="desk-list" id="desk-list"${open ? '' : ' hidden'}>${people.map(list => (list.length === 1 ? row(list[0]) : `<div class="desk-person">
-      <div><strong>${esc(list[0].member.name)}</strong>${has(list[0].member)}</div>${list.map(o => `${pick(o, 'desk-order')}${detail(o)}</button>`).join('')}</div>`)).join('')}${ctx.data.more ? '<p class="hint">Aqui ficam os 10 clientes mais recentes. Para os outros, digite o CPF.</p>' : ''}</div></div>`;
+      <div><strong>${esc(list[0].member.name)}</strong>${has(list[0].member)}</div>${list.map(o => pick(o, 'desk-order', `<span>${detail(o)}</span>`)).join('')}</div>`)).join('')}${ctx.data.more ? '<p class="hint">Aqui ficam os 10 clientes mais recentes. Para os outros, digite o CPF.</p>' : ''}</div></div>`;
 }
 
 const useTag = u => (u.undone ? tag('Desfeito', 'muted') : !u.checked ? '' : u.checked.ok ? tag('Conferido na venda', 'ok') : tag(u.checked.discount ? `Na venda saiu ${brl(u.checked.discount)}` : 'Na venda saiu sem desconto', 'danger'));
@@ -179,15 +188,16 @@ export default {
     if (data.nextIn !== null) leaving = setTimeout(() => changed(['clubCheckout']), data.nextIn + 1500); // espera quem está digitando
     const mine = state.saleId ? data.open.find(o => o.saleId === state.saleId) : null;
     if (state.saleId && !mine && !state.order) clear(state); // a venda fechou: volta a esperar (o pedido fica até o caixa dizer "próximo")
+    state.canceled = !!mine?.canceled;
     if (mine && !state.done && !state.typed && mine.total) state.purchase = reais(mine.total);
     if (!state.member && !state.done && !state.cpf) {
-      const waiting = data.open.filter(o => !o.order && !o.done && o.saleId !== state.skip);
+      const waiting = data.open.filter(o => !o.order && !o.done && !o.canceled && o.saleId !== state.skip);
       const till = savedTill();
       const next = waiting.find(o => till && o.pdv === till) || (waiting.length === 1 && !till ? waiting[0] : null);
       if (next) choose(state, next);
     }
     // O nome aparece no título da janela: dá para ver até com ela minimizada.
-    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : data.open.some(o => !o.done) ? `Sócio na loja (${new Set(data.open.filter(o => !o.done).map(o => o.member.id)).size + data.more})` : 'Caixa do clube';
+    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : data.open.some(o => !o.done && !o.canceled) ? `Sócio na loja (${new Set(data.open.filter(o => !o.done && !o.canceled).map(o => o.member.id)).size + data.more})` : 'Caixa do clube';
     return data;
   },
 

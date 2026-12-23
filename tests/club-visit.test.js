@@ -93,6 +93,20 @@ test('janela do caixa: o pedido continua por uns minutos depois de passar no cai
   assert.equal((await club.deskNow(cashier)).open.length, 0);
 });
 
+test('janela do caixa: pedido cancelado continua à vista, marcado, sem avisar o cliente', async () => {
+  const count = sent.length;
+  const canceled = n => ({ ...order(n, OTHER, 70), canceled: true });
+  assert.equal((await club.receiveCheckout({ open: [canceled(30)] })).members, 0);
+  assert.ok(!(await club.deskNow(cashier)).open.some(o => o.saleId === 'pedido-30'), 'cancelado que ninguém viu aberto não aparece');
+  await club.receiveCheckout({ open: [order(31, OTHER, 70)] });
+  assert.equal((await club.receiveCheckout({ open: [canceled(31), order(32, OTHER, 20)] })).members, 1);
+  const list = (await club.deskNow(cashier)).open.filter(o => ['pedido-31', 'pedido-32'].includes(o.saleId));
+  assert.deepEqual(list.map(o => [o.saleId, o.canceled]), [['pedido-32', false], ['pedido-31', true]]);
+  await club.receiveCheckout({ open: [] });
+  assert.ok(!(await club.deskNow(cashier)).open.some(o => o.saleId === 'pedido-31'), 'fora da lista da loja, o cancelado sai na hora');
+  assert.equal(sent.length, count);
+});
+
 test('janela do caixa: só os 10 clientes mais recentes, com todos os pedidos deles', async () => {
   const before = await store.get(C.clubCheckout, 'now');
   const items = [];

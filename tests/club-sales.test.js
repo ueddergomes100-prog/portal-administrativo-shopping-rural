@@ -61,8 +61,10 @@ test('conector: vendas abertas só avisam quando a lista muda', async () => {
   assert.equal(posts, 1);
   clock += 130_000; await sync.open();
   assert.equal(posts, 2, 'continua no caixa: avisa que está vivo');
+  rows = [{ ...rows[0], cancelado: true }]; await sync.open(); await sync.open();
+  assert.equal(posts, 3, 'foi cancelado: avisa na hora');
   rows = []; await sync.open(); await sync.open();
-  assert.equal(posts, 3);
+  assert.equal(posts, 4);
 });
 
 test('janela do caixa: acende só para sócio e some quando a venda fecha', async () => {

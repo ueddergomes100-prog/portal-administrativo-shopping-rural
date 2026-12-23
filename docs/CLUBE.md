@@ -31,7 +31,8 @@ legais. O app de iPhone monta na nuvem sem erro (simulador; ainda sem assinatura
 - **Aviso na loja**: o vendedor salva o pedido com CPF, o conector vê em até 3 s e o sócio que ligou os avisos recebe: saldo
   para usar nesta compra; senão, pontos que já valem um vale; senão, boas-vindas com os pontos da compra. Um por visita (4 h).
 - Na janela do caixa os pedidos aparecem em lista e o caixa toca no nome. Não acendem sozinhos: o mesmo pedido aparece nos três
-  caixas. O pedido fica mais 4 min na lista depois de sair do banco, e o cliente aberto fica até "Outro cliente".
+  caixas. Pedido cancelado (`dav.status` 3) fica marcado, sem toque nem desconto, até 45 min depois de criado. Lista recolhida, com
+  os 10 clientes mais recentes. O pedido pago fica mais 4 min na lista depois de sair do banco, e o cliente aberto fica até "Outro cliente".
 - **Esqueci de falar o CPF** (`receiptDays`, 0 desliga; `receiptsPerMonth`): o sócio lê o QR da nota ou digita os 44 números. O
   portal guarda só a chave; o conector acha a venda (a cada 20 s) e devolve. Só nota sem CPF, de depois do cadastro, dentro do
   prazo, uma vez só. Nota recusada não conta no limite. Por 10 dias, de hora em hora, confere se foi cancelada ou devolvida.

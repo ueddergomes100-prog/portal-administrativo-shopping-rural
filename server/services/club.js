@@ -453,14 +453,15 @@ export async function receiveCheckout(body) {
     if (!saleId || !validCpf(cpf)) continue;
     const memberId = memberIdOf(cpf);
     const known = before.find(i => i.saleId === saleId && i.memberId === memberId);
-    if (!known && !(await store.get(C.clubMembers, memberId))) continue;
+    const canceled = raw.canceled === true;
+    if (!known && (canceled || !(await store.get(C.clubMembers, memberId)))) continue; // cancelado que ninguém viu aberto não interessa
     const total = toCents(raw.total);
-    const item = { saleId, memberId, pdv: clean.text(raw.pdv, { max: 20 }), order: clean.text(raw.order, { max: 20 }), total: total > 0 ? total : 0, at: known?.at || now() };
+    const item = { saleId, memberId, pdv: clean.text(raw.pdv, { max: 20 }), order: clean.text(raw.order, { max: 20 }), total: total > 0 ? total : 0, at: known?.at || now(), ...(canceled && { canceled }) };
     items.push(item);
     if (!known) arrived.push(item);
   }
   for (const old of before) {
-    if (!old.order || items.some(i => i.saleId === old.saleId)) continue;
+    if (!old.order || old.canceled || items.some(i => i.saleId === old.saleId)) continue;
     const item = { ...old, goneAt: old.goneAt || now() };
     if (inStore(item)) items.push(item);
   }
@@ -470,7 +471,7 @@ export async function receiveCheckout(body) {
     const rules = await getClubRules();
     await Promise.all(arrived.map(i => noticeVisit(i.memberId, i.total, rules)));
   }
-  return { received: body.open.length, members: items.filter(i => !i.goneAt).length };
+  return { received: body.open.length, members: items.filter(i => !i.goneAt && !i.canceled).length };
 }
 
 // Janela do caixa: quem é do clube e está passando compra agora, e os descontos de hoje.
@@ -480,13 +481,13 @@ export async function deskNow(user) {
   const [doc, uses, rules] = await Promise.all([
     store.get(C.clubCheckout, 'now'), store.list(C.clubUses, { orderBy: 'at', direction: 'desc', limit: MANAGERS.includes(user.role) ? 30 : 12 }), getClubRules()
   ]);
-  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items.filter(inStore).sort((a, b) => b.at.localeCompare(a.at)) : [];
+  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items.filter(inStore).sort((a, b) => !!a.canceled - !!b.canceled || b.at.localeCompare(a.at)) : []; // cancelado vai para o fim
   const people = [...new Set(live.map(i => i.memberId))];
   const members = new Map((await Promise.all(people.slice(0, DESK_PEOPLE).map(id => store.get(C.clubMembers, id)))).filter(Boolean).map(m => [m.id, m]));
   const open = [];
   for (const item of live) {
     const member = members.get(item.memberId);
-    if (member) open.push({ saleId: item.saleId, pdv: item.pdv, order: item.order || '', total: item.total, at: item.at, done: uses.some(u => u.saleId === item.saleId && !u.undone), member: deskView(member) });
+    if (member) open.push({ saleId: item.saleId, pdv: item.pdv, order: item.order || '', total: item.total, at: item.at, canceled: !!item.canceled, done: uses.some(u => u.saleId === item.saleId && !u.undone), member: deskView(member) });
   }
   // Daqui a quanto tempo alguém sai da lista só pelo relógio (nada muda no banco): a janela se atualiza nessa hora.
   const ends = live.map(i => (i.goneAt ? Date.parse(i.goneAt) + LEAVING_MS : Date.parse(doc.at) + CHECKOUT_TTL));

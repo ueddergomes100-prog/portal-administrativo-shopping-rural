@@ -10,7 +10,7 @@
 //       em ordem de `at`, no máximo 200 linhas
 //   connector/consultas/vendas-abertas.sql  quem está comprando AGORA e já tem CPF: os pedidos do vendedor que
 //                                           esperam o caixa (e a venda aberta no caixa, se um dia o banco mostrar)
-//       colunas: id, pdv, pedido (número do pedido), cpf, total
+//       colunas: id, pdv, pedido (número do pedido), cpf, total, cancelado (verdadeiro = cancelado há pouco)
 //
 // Conferir sem mandar nada ao portal: npm run vendas:testar
 import fs from 'node:fs';
@@ -122,9 +122,9 @@ export function createSalesSync({ db, queries, post, stateFile, now = Date.now }
   let lastOpen = '', lastTotals = '', lastOpenAt = 0;
   async function open() {
     const rows = await db.query(queries.open);
-    const list = rows.map(r => ({ id: String(r.id), pdv: String(r.pdv ?? ''), order: String(r.pedido ?? ''), cpf: digits(r.cpf), total: Number(r.total) || 0 }))
+    const list = rows.map(r => ({ id: String(r.id), pdv: String(r.pdv ?? ''), order: String(r.pedido ?? ''), cpf: digits(r.cpf), total: Number(r.total) || 0, canceled: r.cancelado === true }))
       .filter(r => r.cpf.length === 11).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 50);
-    const key = list.map(r => `${r.id}/${r.pdv}/${r.cpf}`).join(), totals = list.map(r => r.total).join();
+    const key = list.map(r => `${r.id}/${r.pdv}/${r.cpf}/${r.canceled}`).join(), totals = list.map(r => r.total).join();
     if (key === lastOpen && (!list.length || now() - lastOpenAt < (totals === lastTotals ? 120_000 : 20_000))) return false;
     await post('/api/connector/uniplus/checkout', { open: list });
     lastOpen = key; lastTotals = totals; lastOpenAt = now();
@@ -212,8 +212,8 @@ async function selfTest() {
     console.log(problems.length ? `ACERTAR: ${problems.join('; ')}.` : 'Consulta das vendas: certa.');
     if (queries.open) {
       const open = await db.query(queries.open);
-      console.log(`Pedidos com CPF esperando o caixa agora: ${open.length}`);
-      for (const o of open.slice(0, 5)) console.log(' ', o.id, 'número', o.pedido, hide(digits(o.cpf)), 'total', o.total);
+      console.log(`Pedidos com CPF esperando o caixa agora: ${open.filter(o => !o.cancelado).length} (e ${open.filter(o => o.cancelado).length} cancelado(s) há pouco)`);
+      for (const o of open.slice(0, 5)) console.log(' ', o.id, 'número', o.pedido, hide(digits(o.cpf)), 'total', o.total, o.cancelado ? 'cancelado' : '');
     } else console.log('Sem connector/consultas/vendas-abertas.sql: o caixa vai digitar o CPF na janela do clube.');
   } finally { await db.close(); }
 }
