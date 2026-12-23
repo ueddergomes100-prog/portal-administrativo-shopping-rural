@@ -441,6 +441,7 @@ function deskView(member) {
 const CHECKOUT_TTL = 5 * 60_000;
 // O pedido sai da lista quando passa no caixa: continua na janela por mais uns minutos, para o caixa achar o cliente.
 const LEAVING_MS = 4 * 60_000;
+const DESK_PEOPLE = 10; // a janela mostra só os clientes mais recentes; os outros, pelo CPF
 const inStore = i => !i.goneAt || Date.now() - Date.parse(i.goneAt) < LEAVING_MS;
 export async function receiveCheckout(body) {
   if (!Array.isArray(body.open) || body.open.length > 50) throw badRequest('Envie { open: [...] } com até 50 vendas abertas.');
@@ -479,16 +480,21 @@ export async function deskNow(user) {
   const [doc, uses, rules] = await Promise.all([
     store.get(C.clubCheckout, 'now'), store.list(C.clubUses, { orderBy: 'at', direction: 'desc', limit: MANAGERS.includes(user.role) ? 30 : 12 }), getClubRules()
   ]);
-  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items.filter(inStore) : [];
+  const live = doc && Date.now() - Date.parse(doc.at) < CHECKOUT_TTL ? doc.items.filter(inStore).sort((a, b) => b.at.localeCompare(a.at)) : [];
+  const people = [...new Set(live.map(i => i.memberId))];
+  const members = new Map((await Promise.all(people.slice(0, DESK_PEOPLE).map(id => store.get(C.clubMembers, id)))).filter(Boolean).map(m => [m.id, m]));
   const open = [];
   for (const item of live) {
-    const member = await store.get(C.clubMembers, item.memberId);
+    const member = members.get(item.memberId);
     if (member) open.push({ saleId: item.saleId, pdv: item.pdv, order: item.order || '', total: item.total, at: item.at, done: uses.some(u => u.saleId === item.saleId && !u.undone), member: deskView(member) });
   }
+  // Daqui a quanto tempo alguém sai da lista só pelo relógio (nada muda no banco): a janela se atualiza nessa hora.
+  const ends = live.map(i => (i.goneAt ? Date.parse(i.goneAt) + LEAVING_MS : Date.parse(doc.at) + CHECKOUT_TTL));
   const today = todayInSaoPaulo();
   const seen = MANAGERS.includes(user.role) ? uses : uses.filter(u => todayInSaoPaulo(new Date(u.at)) === today);
   return {
     enabled: rules.enabled, cashbackMinPurchase: rules.cashbackMinPurchase, open,
+    more: Math.max(0, people.length - DESK_PEOPLE), nextIn: ends.length ? Math.max(0, Math.min(...ends) - Date.now()) : null,
     uses: seen.map(u => ({ id: u.id, memberName: u.memberName, discount: u.discount, purchase: u.purchase, at: u.at, by: u.by?.name || '', undone: u.undone, checked: u.checked || null }))
   };
 }

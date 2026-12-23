@@ -9,6 +9,7 @@ import { esc, icon, pageHead, button, notice, tag, toast, confirmDialog, openMod
 import { brl, centsFrom, reais } from './common.js';
 import { formatCpf, onlyDigits, validCpf } from '../../shared/club.js';
 
+let leaving; // relógio de quem sai da lista (pedido cancelado ou que já passou no caixa)
 const TILL_KEY = 'sr-caixa-numero';
 const savedTill = () => { try { return localStorage.getItem(TILL_KEY) || ''; } catch { return ''; } };
 const mini = () => document.documentElement.classList.contains('mini');
@@ -112,13 +113,33 @@ function findPanel(ctx) {
   </section>`;
 }
 
+// Um pedido só aparece direto. Com mais de um, a lista fica recolhida numa linha, para não tomar a tela do caixa;
+// aberta, cada cliente aparece uma vez, com os pedidos dele dentro.
 function tills(ctx) {
   const waiting = ctx.data.open.filter(o => !o.done && o.saleId !== ctx.state.saleId);
   if (!waiting.length) return '';
   const balance = m => m.cashback + m.vouchers.reduce((sum, v) => sum + v.value, 0);
-  const detail = o => (o.order ? `Pedido ${esc(o.order)}${o.total ? ` · ${brl(o.total)}` : ''}` : o.pdv ? `Caixa ${esc(o.pdv)}` : '');
-  return `<div class="desk-tills"><p>${ctx.state.member ? 'Outros sócios na loja' : 'Sócios na loja agora. Toque no nome quando ele chegar no caixa.'}</p>${waiting.map(o => `<button type="button" class="desk-till" data-action="desk-open" data-id="${esc(o.saleId)}">
-    <span><strong>${esc(o.member.name)}</strong>${detail(o) ? `<small>${detail(o)}</small>` : ''}</span>${balance(o.member) ? tag(`Tem ${brl(balance(o.member))}`, 'ok') : ''}</button>`).join('')}</div>`;
+  const has = m => (balance(m) ? tag(`Tem ${brl(balance(m))}`, 'ok') : '');
+  const detail = o => (o.order ? `Pedido ${esc(o.order)}${o.total ? ` · ${brl(o.total)}` : ''}` : o.pdv ? `Caixa ${esc(o.pdv)}` : 'Compra aberta');
+  const pick = (o, inside) => `<button type="button" class="${inside}" data-action="desk-open" data-id="${esc(o.saleId)}">`;
+  const row = o => `${pick(o, 'desk-till')}<span><strong>${esc(o.member.name)}</strong><small>${detail(o)}</small></span>${has(o.member)}</button>`;
+  if (waiting.length === 1) return `<div class="desk-tills"><p>${ctx.state.member ? 'Outro sócio na loja' : 'Sócio na loja agora. Toque no nome quando ele chegar no caixa.'}</p>${row(waiting[0])}</div>`;
+
+  const byPerson = new Map();
+  for (const o of waiting) byPerson.set(o.member.id, [...(byPerson.get(o.member.id) || []), o]);
+  const people = [...byPerson.values()];
+  const names = people.slice(0, 2).map(([o]) => esc(first(o.member.name)));
+  const total = people.length + ctx.data.more;
+  const rest = total - names.length;
+  const title = total === 1 ? `${names[0]} tem ${waiting.length} pedidos` : `${total} ${ctx.state.member ? 'outros sócios' : 'sócios'} na loja agora`;
+  const who = total === 1 ? 'Toque para escolher o pedido' : rest ? `${names.join(', ')} e mais ${rest}` : names.join(' e ');
+  const lucky = people.filter(([o]) => balance(o.member)).length;
+  const open = !!ctx.state.tillsOpen;
+  return `<div class="desk-tills">
+    <button type="button" class="desk-till desk-more" id="desk-more" data-action="desk-more" aria-expanded="${open}" aria-controls="desk-list">
+      <span><strong>${title}</strong><small>${who}</small></span>${lucky ? tag(`${lucky} com desconto`, 'ok') : ''}<i aria-hidden="true"></i></button>
+    <div class="desk-list" id="desk-list"${open ? '' : ' hidden'}>${people.map(list => (list.length === 1 ? row(list[0]) : `<div class="desk-person">
+      <div><strong>${esc(list[0].member.name)}</strong>${has(list[0].member)}</div>${list.map(o => `${pick(o, 'desk-order')}${detail(o)}</button>`).join('')}</div>`)).join('')}${ctx.data.more ? '<p class="hint">Aqui ficam os 10 clientes mais recentes. Para os outros, digite o CPF.</p>' : ''}</div></div>`;
 }
 
 const useTag = u => (u.undone ? tag('Desfeito', 'muted') : !u.checked ? '' : u.checked.ok ? tag('Conferido na venda', 'ok') : tag(u.checked.discount ? `Na venda saiu ${brl(u.checked.discount)}` : 'Na venda saiu sem desconto', 'danger'));
@@ -152,8 +173,10 @@ export default {
   icon: 'till',
   roles: ['owner', 'manager', 'cashier', 'site'],
 
-  async load({ state }) {
+  async load({ state, changed }) {
     const data = await get('/club/desk/now');
+    clearTimeout(leaving);
+    if (data.nextIn !== null) leaving = setTimeout(() => changed(['clubCheckout']), data.nextIn + 1500); // espera quem está digitando
     const mine = state.saleId ? data.open.find(o => o.saleId === state.saleId) : null;
     if (state.saleId && !mine && !state.order) clear(state); // a venda fechou: volta a esperar (o pedido fica até o caixa dizer "próximo")
     if (mine && !state.done && !state.typed && mine.total) state.purchase = reais(mine.total);
@@ -164,7 +187,7 @@ export default {
       if (next) choose(state, next);
     }
     // O nome aparece no título da janela: dá para ver até com ela minimizada.
-    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : data.open.some(o => !o.done) ? `Sócio na loja (${data.open.filter(o => !o.done).length})` : 'Caixa do clube';
+    document.title = state.member && !state.done ? `${first(state.member.name)} é do clube` : data.open.some(o => !o.done) ? `Sócio na loja (${new Set(data.open.filter(o => !o.done).map(o => o.member.id)).size + data.more})` : 'Caixa do clube';
     return data;
   },
 
@@ -224,12 +247,18 @@ export default {
       ctx.rerender();
       document.getElementById('desk-cpf')?.focus();
     },
+    'desk-more'(ctx) {
+      ctx.state.tillsOpen = !ctx.state.tillsOpen;
+      ctx.rerender();
+      document.getElementById('desk-more')?.focus();
+    },
     'desk-open'(ctx, el) {
       const sale = ctx.data.open.find(o => o.saleId === el.dataset.id);
       if (!sale) return ctx.refresh();
       // Este computador é o do caixa escolhido: da próxima vez ele acende sozinho.
       if (sale.pdv) try { localStorage.setItem(TILL_KEY, sale.pdv); } catch { /* sem armazenamento: escolhe toda vez */ }
       choose(ctx.state, sale);
+      ctx.state.tillsOpen = false;
       ctx.rerender();
     },
     async 'desk-undo'(ctx, el) {

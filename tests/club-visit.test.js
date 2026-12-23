@@ -93,6 +93,25 @@ test('janela do caixa: o pedido continua por uns minutos depois de passar no cai
   assert.equal((await club.deskNow(cashier)).open.length, 0);
 });
 
+test('janela do caixa: só os 10 clientes mais recentes, com todos os pedidos deles', async () => {
+  const before = await store.get(C.clubCheckout, 'now');
+  const items = [];
+  for (let i = 0; i < 12; i++) {
+    await store.set(C.clubMembers, `m${i}`, { id: `m${i}`, name: `Sócio ${i}`, cpf: OTHER, points: 0, cashback: 0, vouchers: [], createdAt: '2026-01-01T00:00:00Z' });
+    items.push({ saleId: `pedido-x${i}`, memberId: `m${i}`, pdv: '', order: `x${i}`, total: 100, at: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString() });
+  }
+  items.push({ ...items[11], saleId: 'pedido-x11b', order: 'x11b' });
+  await store.set(C.clubCheckout, 'now', { items, at: new Date().toISOString() });
+  const now = await club.deskNow(cashier);
+  assert.deepEqual([now.more, new Set(now.open.map(o => o.member.id)).size, now.open.length, now.open[0].member.id], [2, 10, 11, 'm11']);
+  assert.ok(!now.open.some(o => ['m0', 'm1'].includes(o.member.id)));
+  assert.ok(now.nextIn > 0 && now.nextIn <= 300_000);
+  for (let i = 0; i < 12; i++) await store.remove(C.clubMembers, `m${i}`);
+  await store.set(C.clubCheckout, 'now', { ...before, items: [] });
+  assert.equal((await club.deskNow(cashier)).nextIn, null);
+  await store.set(C.clubCheckout, 'now', before);
+});
+
 test('desconto anotado no pedido é conferido quando a venda chega com outro número', async () => {
   await store.update(C.clubMembers, ana.id, { cashback: 1000 });
   const { use } = await club.useBalance(cashier, { memberId: ana.id, cashback: 1000, purchase: 7000, saleId: 'pedido-9' });

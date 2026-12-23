@@ -80,6 +80,7 @@ function ctx() {
     config: app.config,
     route: app.route,
     data: app.data,
+    changed: onLiveChange,
     state: (app.viewState[view.id] ??= {}),
     refresh,
     rerender,
