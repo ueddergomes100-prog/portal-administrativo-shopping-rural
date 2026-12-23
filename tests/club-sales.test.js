@@ -111,6 +111,15 @@ test('preço de sócio: o "de" acompanha o UniPlus e a oferta some se a loja já
   assert.equal((await club.clubScreen(owner)).prices['502'], 40);
 });
 
+test('papel Vendas na internet: vê a janela do caixa, mas não mexe no saldo', async () => {
+  const site = { id: 'st', name: 'Rafael', role: 'site' };
+  assert.ok(Array.isArray((await club.deskNow(site)).open));
+  await assert.rejects(club.useBalance(site, { memberId, cashback: 100, purchase: 9000 }), { status: 403 });
+  await assert.rejects(club.undoUse(site, 'qualquer'), { status: 403 });
+  await assert.rejects(club.resetMemberPassword(site, memberId), { status: 403 });
+  await assert.rejects(club.deskNow({ id: 'mk', role: 'marketing' }), { status: 403 });
+});
+
 test('papel Caixa: só entra na janela do clube', async () => {
   await setupFirstOwner({ name: 'Dono', email: 'dono@loja.com', password: 'senha-do-dono' });
   await getStore().create(C.users, { name: 'Lúcia', email: 'caixa@loja.com', role: 'cashier', active: true, passwordHash: hashPassword('senha-do-caixa'), sessionVersion: 1 }, 'cx');

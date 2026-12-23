@@ -35,6 +35,7 @@ legais. O app de iPhone monta na nuvem sem erro (simulador; ainda sem assinatura
 - **Esqueci de falar o CPF** (`receiptDays`, 0 desliga; `receiptsPerMonth`): o sócio lê o QR da nota ou digita os 44 números. O
   portal guarda só a chave; o conector acha a venda (a cada 20 s) e devolve. Só nota sem CPF, de depois do cadastro, dentro do
   prazo, uma vez só. Nota recusada não conta no limite. Por 10 dias, de hora em hora, confere se foi cancelada ou devolvida.
+- Papel **Vendas na internet** (`site`): abre `#/caixa` só para consulta (`DESK_VIEWERS`); não dá desconto, não desfaz, não cria senha.
 - Papel **Caixa** (`cashier`): só entra em rota com `cashier: true` (`server/router.js`); não vê CPF inteiro, celular nem
   cria senha provisória. As regras do Firestore (`firebase/firestore.rules`) também fecham o resto para ele: **publicar
   essas regras no Firebase antes de cadastrar o primeiro Caixa**.

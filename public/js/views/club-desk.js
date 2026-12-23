@@ -13,6 +13,8 @@ const TILL_KEY = 'sr-caixa-numero';
 const savedTill = () => { try { return localStorage.getItem(TILL_KEY) || ''; } catch { return ''; } };
 const mini = () => document.documentElement.classList.contains('mini');
 const time = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+const onlyLooks = user => user.role === 'site'; // consulta; o servidor também recusa o desconto
+const isManager = user => ['owner', 'manager'].includes(user.role);
 const sameDay = iso => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) === new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const first = name => String(name || '').split(' ')[0];
 
@@ -60,7 +62,20 @@ function useBox(state, cashbackMin) {
     ${button('Desconto dado', { type: 'submit', variant: 'primary big block', icon: 'check', disabled: !c.discount })}`;
 }
 
+function lookPanel({ state, data }) {
+  const { member } = state;
+  const has = [...member.vouchers.map(v => `vale de ${brl(v.value)}`), ...(member.cashback > 0 ? [`cashback de ${brl(member.cashback)}`] : [])];
+  return `<section class="panel desk is-lit">
+    <div class="desk-who"><h2>${esc(member.name)}</h2>
+      ${button('Outro cliente', { action: 'desk-next', variant: 'ghost small' })}
+      <p>É do clube · <span>CPF ${esc(member.cpf)}</span> · <span>${num(member.points)} pontos</span></p></div>
+    <p class="desk-nothing">${has.length ? `Tem para usar: ${has.join(', ')}.` : 'Sem vale nem cashback para usar agora.'}</p>
+    <div class="desk-foot">${notice('Seu acesso é só para consulta. Quem dá o desconto é o caixa, o gerente ou o dono.', 'info')}</div>
+  </section>`;
+}
+
 function memberPanel(ctx) {
+  if (onlyLooks(ctx.user)) return lookPanel(ctx);
   const { state, data, user } = ctx;
   const { member } = state;
   if (state.done) return `<section class="panel desk is-done" aria-live="polite">
@@ -79,7 +94,7 @@ function memberPanel(ctx) {
       <div data-use-box>${useBox(state, data.cashbackMinPurchase)}</div>
       <div class="form-error" aria-live="polite"></div>
     </form>
-    ${user.role === 'cashier' ? '' : `<div class="desk-foot">${button('Cliente esqueceu a senha do app', { action: 'desk-password', variant: 'ghost small', icon: 'lock' })}</div>`}
+    ${!isManager(user) ? '' : `<div class="desk-foot">${button('Cliente esqueceu a senha do app', { action: 'desk-password', variant: 'ghost small', icon: 'lock' })}</div>`}
   </section>`;
 }
 
@@ -109,11 +124,11 @@ function tills(ctx) {
 const useTag = u => (u.undone ? tag('Desfeito', 'muted') : !u.checked ? '' : u.checked.ok ? tag('Conferido na venda', 'ok') : tag(u.checked.discount ? `Na venda saiu ${brl(u.checked.discount)}` : 'Na venda saiu sem desconto', 'danger'));
 
 function usesPanel({ data, user }) {
-  const manager = user.role !== 'cashier';
+  const manager = isManager(user);
   return `<section class="panel desk-uses"><div class="panel-head"><h2>${manager ? 'Últimos descontos' : 'Descontos de hoje'}</h2></div>
     ${data.uses.length ? `<ul>${data.uses.map(u => `<li${u.undone ? ' class="is-undone"' : ''}>
       <span class="desk-use-main"><strong>${esc(u.memberName)}</strong><small>${sameDay(u.at) ? '' : `${esc(new Date(u.at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }))} às `}${esc(time(u.at))}${u.by ? ` · ${esc(u.by)}` : ''}</small>${useTag(u)}</span>
-      <span class="desk-use-side"><b>${brl(u.discount)}</b>${u.undone || u.checked?.ok ? '' : button('Desfazer', { action: 'desk-undo', variant: 'ghost small', data: { id: u.id } })}</span></li>`).join('')}</ul>`
+      <span class="desk-use-side"><b>${brl(u.discount)}</b>${u.undone || u.checked?.ok || onlyLooks(user) ? '' : button('Desfazer', { action: 'desk-undo', variant: 'ghost small', data: { id: u.id } })}</span></li>`).join('')}</ul>`
       : `<p class="muted">${manager ? 'Nenhum desconto do clube ainda.' : 'Nenhum desconto do clube hoje.'}</p>`}
   </section>`;
 }
@@ -135,7 +150,7 @@ export default {
   id: 'caixa',
   title: 'Caixa do clube',
   icon: 'till',
-  roles: ['owner', 'manager', 'cashier'],
+  roles: ['owner', 'manager', 'cashier', 'site'],
 
   async load({ state }) {
     const data = await get('/club/desk/now');

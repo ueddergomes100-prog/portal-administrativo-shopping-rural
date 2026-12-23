@@ -22,6 +22,7 @@ export const TERMS_VERSION = '2026-12-22';
 const SESSION_DAYS = 180;
 const MANAGERS = ['owner', 'manager'];
 const CASHIERS = [...MANAGERS, 'cashier'];
+const DESK_VIEWERS = [...CASHIERS, 'site']; // vê a janela do caixa, sem mexer no saldo de ninguém
 const now = () => new Date().toISOString();
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const dayPlus = days => todayInSaoPaulo(new Date(Date.now() + days * 86400_000));
@@ -420,7 +421,7 @@ export function applySale(store, rules, memberId, sale, kind = 'sale') {
 // Balcão: quem é o sócio, quanto tem e "Desconto dado"
 // ---------------------------------------------------------------------------
 export async function findMember(user, input) {
-  requireRole(user, CASHIERS);
+  requireRole(user, DESK_VIEWERS);
   const cpf = onlyDigits(input.cpf);
   if (!validCpf(cpf)) throw badRequest('Confira o CPF: algum número está errado.');
   const member = await getStore().get(C.clubMembers, memberIdOf(cpf));
@@ -473,7 +474,7 @@ export async function receiveCheckout(body) {
 
 // Janela do caixa: quem é do clube e está passando compra agora, e os descontos de hoje.
 export async function deskNow(user) {
-  requireRole(user, CASHIERS);
+  requireRole(user, DESK_VIEWERS);
   const store = getStore();
   const [doc, uses, rules] = await Promise.all([
     store.get(C.clubCheckout, 'now'), store.list(C.clubUses, { orderBy: 'at', direction: 'desc', limit: MANAGERS.includes(user.role) ? 30 : 12 }), getClubRules()

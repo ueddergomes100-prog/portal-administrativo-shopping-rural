@@ -44,7 +44,7 @@ const MENU = {
   manager: [['Dia a dia', DAILY], ['Clube Shopping Rural', CLUB], ['Divulgação', PROMO]],
   cashier: [['No caixa', ['caixa', 'conta']]],
   marketing: [['Dia a dia', ['inicio', 'artes', 'agenda']], ['Divulgação', ['campanhas', 'promocoes', 'leads', 'midia']]],
-  site: [['Dia a dia', ['inicio', 'fila', 'planilha-shopee', 'pedidos', 'artes']], ['Para consultar', ['produtos', 'promocoes', 'agenda']]]
+  site: [['Dia a dia', ['inicio', 'fila', 'planilha-shopee', 'pedidos', 'artes']], ['Para consultar', ['produtos', 'promocoes', 'agenda', 'caixa']]]
 };
 
 // Letra maior: preferência guardada só neste aparelho.

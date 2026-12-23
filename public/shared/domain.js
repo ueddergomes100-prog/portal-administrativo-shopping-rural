@@ -6,7 +6,7 @@ export const ROLES = {
   owner: { label: 'Dono', description: 'Vê tudo, escolhe o que vender e aprova o que a equipe prepara.' },
   manager: { label: 'Gerente', description: 'Cria promoções e campanhas e pede as artes para o marketing.' },
   marketing: { label: 'Marketing', description: 'Faz as artes e cuida da divulgação da loja.' },
-  site: { label: 'Vendas na internet', description: 'Prepara fotos e textos e coloca os produtos à venda no site, na Shopee e no Mercado Livre.' },
+  site: { label: 'Vendas na internet', description: 'Prepara fotos e textos e coloca os produtos à venda no site, na Shopee e no Mercado Livre. Também consulta a tela do caixa do clube.' },
   cashier: { label: 'Caixa', description: 'Vê só a janela do clube: quem é sócio, quanto tem para usar e “Desconto dado”.' }
 };
 export const ROLE_KEYS = Object.keys(ROLES);
