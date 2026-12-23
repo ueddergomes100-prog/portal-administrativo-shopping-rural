@@ -76,7 +76,7 @@ export function visitMessage(member, total, rules) {
   if (near) return { title: `Você tem ${brl(near.value)} para usar`, body: `Vale em compras a partir de ${brl(near.min)}.`, open: 'card' };
 
   const gain = pointsFor(total, rules);
-  return { title: 'Que bom ter você na Shopping Rural', body: gain ? `Esta compra vale ${gain.toLocaleString('pt-BR')} ${gain === 1 ? 'ponto' : 'pontos'} no clube. Boas compras!` : 'Aproveite as compras: elas viram pontos no clube.', open: 'inicio' };
+  return { title: 'Que bom ter você aqui!', body: gain ? `Esta compra vale ${gain.toLocaleString('pt-BR')} ${gain === 1 ? 'ponto' : 'pontos'} no clube. Boas compras!` : 'Aproveite as compras: elas viram pontos no clube.', open: 'inicio' };
 }
 
 export async function noticeVisit(memberId, total, rules) {
