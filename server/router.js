@@ -40,6 +40,7 @@ import {
 } from './services/club.js';
 import { claimReceipt, receiptStatus, receiveReceipts } from './services/club-receipts.js';
 import { saveDevice, removeDevice } from './services/club-notices.js';
+import { walletLink, downloadPass, stampsImage, registerPass, unregisterPass, changedPasses, latestPass } from './services/club-wallet.js';
 import { getStore, C } from './store/index.js';
 
 const ENTITY = '(campaigns|promotions|arts|leads)';
@@ -142,6 +143,15 @@ const routes = [
   ['GET', '/api/club/receipts/:id', ({ user, params }) => receiptStatus(user, params.id), { auth: 'member', cors: 'club' }],
   ['POST', '/api/club/redeem', ({ user, body }) => redeem(user, body), { auth: 'member', cors: 'club' }],
   // Clube no portal: regras (dono) e caixa (dono, gerente e caixa).
+  // Cartão na Carteira do celular. As rotas /api/carteira/v1 são as que o iPhone chama sozinho (endereços definidos pela Apple).
+  ['POST', '/api/club/me/wallet', ({ req, user, body }) => { limitByAddress(req, 'wallet', 60); return walletLink(user, body); }, { auth: 'member', cors: 'club' }],
+  ['GET', '/api/club/wallet/apple/:number/:ticket', ({ params }) => downloadPass(params.number, params.ticket), { auth: 'public' }],
+  ['GET', '/api/club/wallet/selos-:count(\\d+).png', ({ params }) => stampsImage(params.count), { auth: 'public' }],
+  ['POST', '/api/carteira/v1/devices/:device/registrations/:type/:number', ({ req, params, body }) => registerPass(req, params, body), { auth: 'public' }],
+  ['DELETE', '/api/carteira/v1/devices/:device/registrations/:type/:number', ({ req, params }) => unregisterPass(req, params), { auth: 'public' }],
+  ['GET', '/api/carteira/v1/devices/:device/registrations/:type', ({ params, query }) => changedPasses(params, query.passesUpdatedSince), { auth: 'public' }],
+  ['GET', '/api/carteira/v1/passes/:type/:number', ({ req, params }) => latestPass(req, params), { auth: 'public' }],
+  ['POST', '/api/carteira/v1/log', ({ req, body }) => { limitByAddress(req, 'wallet-log', 60); console.warn('[carteira] aviso do iPhone:', JSON.stringify(body.logs ?? '').slice(0, 1000)); }, { auth: 'public' }],
   ['GET', '/api/settings/club', ({ user }) => clubScreen(user)],
   ['PUT', '/api/settings/club', async ({ user, body }) => ({ rules: await updateClubRules(user, body) })],
   ['GET', '/api/club/desk/now', ({ user }) => deskNow(user), { cashier: true }],
@@ -361,6 +371,10 @@ async function handleRequest(req, res, pathname, searchParams) {
     const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readJsonBody(req, route.bodyLimit) : {};
     const result = await route.handler({ req, params, query, body, user });
     await flushLive();
+    if (result?.__status) { // resposta sem corpo
+      res.writeHead(result.__status, { ...extraHeaders, 'Cache-Control': 'no-store' });
+      return void res.end();
+    }
     if (result?.__bytes) {
       res.writeHead(200, { ...extraHeaders, 'Content-Type': result.type, 'Cache-Control': result.cache, 'X-Content-Type-Options': 'nosniff' });
       return void res.end(result.__bytes);

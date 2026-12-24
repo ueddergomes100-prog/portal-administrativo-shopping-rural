@@ -7,7 +7,7 @@
 import { get, post } from '../api.js';
 import { esc, icon, pageHead, button, notice, tag, toast, confirmDialog, openModal, num } from '../ui.js';
 import { brl, centsFrom, reais } from './common.js';
-import { formatCpf, onlyDigits, validCpf } from '../../shared/club.js';
+import { cardNumber, formatCpf, onlyDigits, validCpf } from '../../shared/club.js';
 
 let leaving; // relógio de quem sai da lista (pedido cancelado ou que já passou no caixa)
 const TILL_KEY = 'sr-caixa-numero';
@@ -20,7 +20,7 @@ const sameDay = iso => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'Am
 const first = name => String(name || '').split(' ')[0];
 
 function clear(state) {
-  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf', 'order', 'canceled']) delete state[key];
+  for (const key of ['member', 'saleId', 'purchase', 'typed', 'voucherId', 'cashback', 'touched', 'done', 'missing', 'cpf', 'order', 'canceled', 'fullCpf']) delete state[key];
 }
 function choose(state, sale) {
   clear(state);
@@ -63,6 +63,10 @@ function useBox(state, cashbackMin) {
     ${button('Desconto dado', { type: 'submit', variant: 'primary big block', icon: 'check', disabled: !c.discount })}`;
 }
 
+// Veio pelo cartão da Carteira: o QR code não traz o CPF, então ele aparece aqui para o caixa pôr na venda.
+const cpfBox = state => (state.fullCpf ? `<div class="desk-cpf-copy"><p><strong id="desk-full-cpf">${esc(state.fullCpf)}</strong><small>Ponha este CPF na venda do UniPlus. Sem ele, a compra não vira pontos.</small></p>
+  ${button('Copiar CPF', { action: 'desk-copy', icon: 'copy' })}</div>` : '');
+
 const canceledNote = state => (state.canceled ? notice('Este pedido foi cancelado no UniPlus. Se o cliente fizer outra compra, toque em <strong>Outro cliente</strong>.', 'warn') : '');
 
 function lookPanel({ state, data }) {
@@ -91,7 +95,8 @@ function memberPanel(ctx) {
   return `<section class="panel desk is-lit">
     <div class="desk-who"><h2>${esc(member.name)}</h2>
       ${button('Outro cliente', { action: 'desk-next', variant: 'ghost small' })}
-      <p>É do clube · <span>CPF ${esc(member.cpf)}</span> · <span>${num(member.points)} pontos</span></p></div>
+      <p>É do clube · ${state.fullCpf ? '' : `<span>CPF ${esc(member.cpf)}</span> · `}<span>${num(member.points)} pontos</span></p></div>
+    ${cpfBox(state)}
     ${state.canceled ? canceledNote(state) : `<form data-form="desk-use" novalidate>
       <div class="field desk-money"><label for="desk-purchase">Valor da compra</label>
         <div class="money-in"><span aria-hidden="true">R$</span><input id="desk-purchase" inputmode="decimal" autocomplete="off" data-input="desk-purchase" value="${esc(state.purchase || '')}"></div></div>
@@ -109,8 +114,8 @@ function findPanel(ctx) {
     <form data-form="desk-find" novalidate>
       <div class="field"><label for="desk-cpf">CPF do cliente</label>
         <input id="desk-cpf" class="desk-cpf" inputmode="numeric" autocomplete="off" maxlength="14" data-input="desk-cpf" value="${esc(state.cpf || '')}">
-        <small class="hint">Digite o CPF ou passe o leitor no código do app do cliente.</small></div>
-      <div class="form-error" aria-live="polite">${state.missing ? notice('Este CPF ainda não é do clube. O cliente se cadastra pelo app <strong>Clube Shopping Rural</strong>.', 'info') : ''}</div>
+        <small class="hint">Digite o CPF ou passe o leitor no código do celular do cliente.</small></div>
+      <div class="form-error" aria-live="polite">${state.missing === 'card' ? notice('Este cartão não vale mais. Peça o CPF do cliente.', 'info') : state.missing ? notice('Este CPF ainda não é do clube. O cliente se cadastra pelo app <strong>Clube Shopping Rural</strong>.', 'info') : ''}</div>
       ${button('Procurar', { type: 'submit', variant: 'primary big block', icon: 'search' })}
     </form>
   </section>`;
@@ -167,11 +172,11 @@ const redrawUse = ctx => { document.querySelector('[data-use-box]').innerHTML = 
 
 async function find(ctx) {
   const { state } = ctx;
-  if (!validCpf(state.cpf)) throw new Error('Confira o CPF: tem algum número errado.');
-  const cpf = state.cpf;
-  const { member } = await post('/club/desk/find', { cpf: onlyDigits(cpf) });
-  if (state.cpf !== cpf) return; // já digitaram outro
-  if (member) { clear(state); state.member = member; } else state.missing = true;
+  const typed = state.cpf, card = cardNumber(typed);
+  if (!card && !validCpf(typed)) throw new Error(`Confira o ${/^s/i.test(typed || '') ? 'número do cartão' : 'CPF'}: tem algum número errado.`);
+  const { member, cpf } = await post('/club/desk/find', card ? { card } : { cpf: onlyDigits(typed) });
+  if (state.cpf !== typed) return; // já digitaram outro
+  if (member) { clear(state); state.member = member; state.fullCpf = cpf; } else state.missing = card ? 'card' : 'cpf';
   ctx.rerender();
   document.getElementById(member ? 'desk-purchase' : 'desk-cpf')?.focus();
 }
@@ -211,13 +216,15 @@ export default {
 
   inputs: {
     'desk-cpf'(ctx, el) {
-      const cpf = formatCpf(el.value);
+      // O leitor também lê o cartão da Carteira, que começa com letra ("SR" e 8 números). O resto é CPF.
+      const card = /^\s*s/i.test(el.value);
+      const cpf = card ? el.value.replace(/\s/g, '').toUpperCase().slice(0, 10) : formatCpf(el.value);
       el.value = cpf;
       if (ctx.state.cpf === cpf) return;
       ctx.state.cpf = cpf;
       ctx.state.missing = false;
       el.form.querySelector('.form-error').innerHTML = '';
-      if (validCpf(cpf)) el.form.requestSubmit(); // completou o CPF: procura sozinho
+      if (card ? cardNumber(cpf) : validCpf(cpf)) el.form.requestSubmit(); // completou: procura sozinho
     },
     'desk-purchase'(ctx, el) {
       ctx.state.purchase = el.value;
@@ -256,6 +263,15 @@ export default {
       clear(ctx.state);
       ctx.rerender();
       document.getElementById('desk-cpf')?.focus();
+    },
+    async 'desk-copy'(ctx) {
+      try {
+        await navigator.clipboard.writeText(onlyDigits(ctx.state.fullCpf));
+        toast('CPF copiado. Cole na venda do UniPlus.');
+      } catch { // o navegador não deixou: deixa marcado para copiar com Ctrl+C
+        getSelection().selectAllChildren(document.getElementById('desk-full-cpf'));
+        toast('CPF marcado. Aperte Ctrl e C para copiar.', 'info');
+      }
     },
     'desk-more'(ctx) {
       ctx.state.tillsOpen = !ctx.state.tillsOpen;

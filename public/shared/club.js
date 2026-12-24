@@ -38,6 +38,17 @@ export const formatCpf = value => onlyDigits(value).slice(0, 11)
   .replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/, '$1.$2.$3-$4');
 export const maskCpf = value => { const c = onlyDigits(value); return c.length === 11 ? `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**` : ''; };
 
+// Número do cartão da Carteira: 8 algarismos, o último confere os outros. No QR code vai com "SR" na frente, para
+// ninguém confundir com CPF. Devolve só os algarismos, ou '' se não for um cartão.
+const cardDigit = seven => { let sum = 0; for (let i = 0; i < 7; i++) { const n = Number(seven[i]) * (i % 2 ? 1 : 2); sum += n > 9 ? n - 9 : n; } return String((10 - (sum % 10)) % 10); };
+export const makeCardNumber = seven => seven + cardDigit(seven);
+export const cardInQr = number => `SR${number}`;
+export const formatCard = number => `${number.slice(0, 4)} ${number.slice(4)}`;
+export function cardNumber(value) {
+  const number = /^(?:SR)?(\d{8})$/i.exec(String(value ?? '').replace(/[\s.-]/g, ''))?.[1] || '';
+  return number && cardDigit(number) === number[7] ? number : '';
+}
+
 // Chave da nota (NFC-e, 44 números), lida do QR code ou digitada. O último número confere os outros.
 // No QR, a chave vem no endereço: ...?p=<chave>|2|1|...  (ou ?chNFe=<chave>).
 export function receiptKey(value) {

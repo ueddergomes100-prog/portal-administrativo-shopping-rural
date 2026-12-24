@@ -11,12 +11,13 @@ import { audit } from '../audit.js';
 import { hashPassword, verifyPassword, requireRole } from '../auth.js';
 import { config } from '../config.js';
 import { HttpError, badRequest, conflict, forbidden, notFound, unauthorized, clean } from '../http.js';
-import { DEFAULT_CLUB, OFFER_GROUPS, cashbackFor, maskCpf, onlyDigits, pointsFor, toCents, validCpf } from '../../public/shared/club.js';
+import { DEFAULT_CLUB, OFFER_GROUPS, cardNumber, cashbackFor, formatCpf, maskCpf, onlyDigits, pointsFor, toCents, validCpf } from '../../public/shared/club.js';
 import { todayInSaoPaulo } from '../../public/shared/domain.js';
 import { listCatalog } from './store.js';
 import { setIntegrationState } from './integrations.js';
 import { pricesOf } from './products.js';
 import { noticeVisit, removeDevices } from './club-notices.js';
+import { cardChanged, closeCard, memberOfCard, walletReady } from './club-wallet.js';
 
 export const TERMS_VERSION = '2026-12-22';
 const SESSION_DAYS = 180;
@@ -138,7 +139,7 @@ export async function clubConfig() {
   const today = todayInSaoPaulo();
   return {
     enabled: rules.enabled, pointsPerReal: rules.pointsPerReal, rewardDays: rules.rewardDays,
-    cashbackMinPurchase: rules.cashbackMinPurchase, termsVersion: TERMS_VERSION, receiptDays: rules.receiptDays,
+    cashbackMinPurchase: rules.cashbackMinPurchase, termsVersion: TERMS_VERSION, receiptDays: rules.receiptDays, wallet: walletReady(),
     rewards: [...rules.rewards].sort((a, b) => a.cost - b.cost),
     offers: await withStorePrices(rules.offers.filter(o => o.until >= today && (!o.from || o.from <= today)))
   };
@@ -280,7 +281,9 @@ export async function updateProfile(member, input) {
     if (patch.phone.length < 10 || patch.phone.length > 11) throw badRequest('Confira o celular: escreva com o DDD.');
   }
   if (input.marketing !== undefined) patch.marketing = input.marketing === true;
-  return { member: memberView(await changeMember(member.id, m => ({ ...m, ...patch, updatedAt: now() }))) };
+  const next = await changeMember(member.id, m => ({ ...m, ...patch, updatedAt: now() }));
+  if (next.name !== member.name) cardChanged(next);
+  return { member: memberView(next) };
 }
 
 // Troca a senha e derruba os outros aparelhos.
@@ -308,6 +311,7 @@ export async function deleteAccount(member, input) {
   const store = getStore();
   await store.remove(C.clubMembers, member.id);
   await removeDevices(member.id);
+  await closeCard(member);
   const mine = { where: [['memberId', '==', member.id]] };
   for (const s of await store.list(C.clubSessions, mine)) await store.remove(C.clubSessions, s.id);
   for (const s of await store.list(C.clubSales, mine)) await store.remove(C.clubSales, s.id);
@@ -335,6 +339,7 @@ export async function redeem(member, input) {
     const kept = [...vouchers.filter(v => voucherActive(v)), ...vouchers.filter(v => !voucherActive(v)).slice(0, 40)];
     return withStatement({ ...m, points: m.points - reward.cost, vouchers: kept }, { kind: 'redeem', points: -reward.cost, value: reward.value });
   });
+  cardChanged(next);
   return { voucher: next.vouchers.find(v => v.id === requestId), member: memberView(next) };
 }
 
@@ -394,8 +399,10 @@ function useOfSale(pending, sale) {
 }
 
 // `kind` é como a compra aparece no extrato: 'sale' (CPF no caixa) ou 'receipt' (nota lançada no app).
-export function applySale(store, rules, memberId, sale, kind = 'sale') {
-  return store.transaction(async t => {
+export async function applySale(store, rules, memberId, sale, kind = 'sale') {
+  let changed, gained;
+  const result = await store.transaction(async t => {
+    changed = null;
     const member = await t.get(C.clubMembers, memberId);
     const saved = await t.get(C.clubSales, sale.key);
     const pending = member?.pendingUses || [];
@@ -408,13 +415,17 @@ export function applySale(store, rules, memberId, sale, kind = 'sale') {
     const cashback = sale.canceled ? 0 : cashbackFor(sale.items, rules.offers, todayInSaoPaulo(new Date(sale.at)));
     const change = { points: points - (saved?.points || 0), cashback: cashback - (saved?.cashback || 0) };
     t.set(C.clubSales, sale.key, { saleId: sale.id, memberId, at: sale.at, total: sale.total, discount: sale.discount, canceled: sale.canceled, points, cashback, updatedAt: now() });
-    t.set(C.clubMembers, memberId, withStatement(
+    changed = withStatement(
       { ...member, points: member.points + change.points, cashback: member.cashback + change.cashback, pendingUses: hit ? pending.filter(u => u !== hit) : pending },
       { kind: saved ? 'adjust' : kind, total: sale.total, ...change }
-    ));
+    );
+    gained = change.points > 0;
+    t.set(C.clubMembers, memberId, changed);
     if (use) t.set(C.clubUses, use.id, { ...use, checked: { at: now(), discount: sale.discount, ok: sale.discount >= use.discount } });
     return change.points < 0 || change.cashback < 0 ? 'reversed' : 'credited';
   });
+  if (changed) cardChanged(changed, { gained });
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -422,14 +433,20 @@ export function applySale(store, rules, memberId, sale, kind = 'sale') {
 // ---------------------------------------------------------------------------
 export async function findMember(user, input) {
   requireRole(user, DESK_VIEWERS);
-  const cpf = onlyDigits(input.cpf);
-  if (!validCpf(cpf)) throw badRequest('Confira o CPF: algum número está errado.');
-  const member = await getStore().get(C.clubMembers, memberIdOf(cpf));
+  const cpf = onlyDigits(input.cpf), card = cardNumber(input.card);
+  if (input.card && !card) throw badRequest('Confira o número do cartão: algum número está errado.');
+  if (!card && !validCpf(cpf)) throw badRequest('Confira o CPF: algum número está errado.');
+  const member = card ? await memberOfCard(card) : await getStore().get(C.clubMembers, memberIdOf(cpf));
   if (!member) return { member: null };
-  return { member: deskView(member), cashbackMinPurchase: (await getClubRules()).cashbackMinPurchase };
+  // O cartão da Carteira não traz o CPF, e sem o CPF na venda do UniPlus a compra não vira pontos. Por isso quem está
+  // no caixa recebe o CPF para pôr na venda, só quando o cliente mostrou o cartão.
+  return {
+    member: deskView(member), cashbackMinPurchase: (await getClubRules()).cashbackMinPurchase,
+    ...(card && CASHIERS.includes(user.role) && { cpf: formatCpf(member.cpf) })
+  };
 }
 
-// O que o caixa vê do sócio: nunca o CPF inteiro nem o celular.
+// O que o caixa vê do sócio: nunca o CPF inteiro (fora o caso acima) nem o celular.
 function deskView(member) {
   const { points, cashback, vouchers } = memberView(member);
   return { id: member.id, name: member.name, cpf: maskCpf(member.cpf), points, cashback, vouchers };
@@ -507,7 +524,7 @@ export async function useBalance(user, input) {
   const rules = await getClubRules();
   const useId = crypto.randomUUID();
   const saleId = clean.text(input.saleId, { max: 120 });
-  let use;
+  let use, changed;
   await getStore().transaction(async t => {
     const member = await t.get(C.clubMembers, String(input.memberId || '-'));
     if (!member) throw notFound('Sócio não encontrado.');
@@ -522,12 +539,14 @@ export async function useBalance(user, input) {
     if (discount > purchase) throw badRequest('O desconto ficou maior que a compra.');
     use = { memberId: member.id, memberName: member.name, voucherId: voucher?.id || '', voucherValue: voucher?.value || 0, cashback, discount, purchase, saleId, at: now(), by: { id: user.id, name: user.name }, undone: false };
     t.set(C.clubUses, useId, use);
-    t.set(C.clubMembers, member.id, withStatement({
+    changed = withStatement({
       ...member, cashback: member.cashback - cashback,
       pendingUses: [{ id: useId, saleId, at: use.at }, ...(member.pendingUses || [])].slice(0, 10),
       vouchers: (member.vouchers || []).map(v => (v.id === voucher?.id ? { ...v, status: 'used', usedAt: now() } : v))
-    }, { kind: 'use', value: discount, cashback: -cashback }));
+    }, { kind: 'use', value: discount, cashback: -cashback });
+    t.set(C.clubMembers, member.id, changed);
   });
+  cardChanged(changed);
   await audit(user, { action: 'club.use', entity: 'club', entityId: useId, summary: `Clube: desconto de R$ ${(use.discount / 100).toFixed(2).replace('.', ',')} no caixa` });
   return { use: { ...use, id: useId } };
 }
@@ -535,6 +554,7 @@ export async function useBalance(user, input) {
 // O caixa errou ou o cliente desistiu: devolve o que foi usado.
 export async function undoUse(user, id) {
   requireRole(user, CASHIERS);
+  let changed;
   await getStore().transaction(async t => {
     const use = await t.get(C.clubUses, id);
     if (!use) throw notFound('Desconto não encontrado.');
@@ -542,11 +562,13 @@ export async function undoUse(user, id) {
     const member = use.memberId ? await t.get(C.clubMembers, use.memberId) : null;
     if (!member) throw notFound('Esse cliente saiu do clube.');
     t.set(C.clubUses, id, { ...use, undone: true, undoneAt: now(), undoneBy: { id: user.id, name: user.name } });
-    t.set(C.clubMembers, member.id, withStatement({
+    changed = withStatement({
       ...member, cashback: member.cashback + use.cashback, pendingUses: (member.pendingUses || []).filter(u => u.id !== id),
       vouchers: (member.vouchers || []).map(v => (v.id === use.voucherId ? { ...v, status: 'active', usedAt: '' } : v))
-    }, { kind: 'undo', value: use.discount, cashback: use.cashback }));
+    }, { kind: 'undo', value: use.discount, cashback: use.cashback });
+    t.set(C.clubMembers, member.id, changed);
   });
+  cardChanged(changed);
   await audit(user, { action: 'club.undo', entity: 'club', entityId: id, summary: 'Clube: desfez um desconto dado no caixa' });
   return { ok: true };
 }

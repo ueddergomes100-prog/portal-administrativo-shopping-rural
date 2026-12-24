@@ -28,6 +28,8 @@ export const C = {
   clubCheckout: 'clubCheckout', // sócios comprando agora (um documento só, 'now')
   clubDevices: 'clubDevices', // celulares que recebem os avisos do clube
   clubReceipts: 'clubReceipts', // notas lançadas pelo sócio que esqueceu de falar o CPF
+  clubCards: 'clubCards', // cartões da Carteira do celular (id = número do cartão)
+  clubWallets: 'clubWallets', // iPhones que guardam o cartão e pedem para saber quando ele muda
   pushTokens: 'pushTokens' // aparelhos com avisos ligados (server/services/push.js); só o servidor lê
 };
 

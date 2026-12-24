@@ -30,6 +30,10 @@ const num = (name, fallback) => {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
+// Certificado ou chave numa variável: o texto inteiro (-----BEGIN…) ou o mesmo texto em base64, numa linha só.
+const pem = name => { const v = env(name); return !v || v.includes('-----BEGIN') ? v.replaceAll('\\n', '\n') : Buffer.from(v, 'base64').toString('utf8'); };
+const spot = text => { const [latitude, longitude] = text.split(',').map(Number); return text && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null; };
+
 const backend = env('DATA_BACKEND', process.env.VERCEL ? 'firestore' : 'local');
 
 export const config = {
@@ -132,6 +136,21 @@ export const config = {
   club: {
     invite: env('CLUB_INVITE'),
     allowedOrigins: ['capacitor://localhost', 'https://localhost', ...env('CLUB_ALLOWED_ORIGINS').split(',').map(s => s.trim()).filter(Boolean)]
+  },
+
+  // Cartão do clube na Carteira do celular (server/services/club-wallet.js). Cada lado liga sozinho quando as
+  // variáveis dele estão preenchidas; sem elas, o botão não aparece no app. Passo a passo em docs/CLUBE.md.
+  wallet: {
+    // Endereço que os celulares chamam para atualizar o cartão. Fica gravado no cartão: não trocar à toa.
+    baseUrl: (env('PORTAL_PUBLIC_URL') || (env('VERCEL_PROJECT_PRODUCTION_URL') && `https://${env('VERCEL_PROJECT_PRODUCTION_URL')}`)).replace(/\/$/, ''),
+    appUrl: env('CLUB_APP_URL', 'https://clube-shopping-rural.vercel.app').replace(/\/$/, ''),
+    storeLocation: spot(env('CLUB_STORE_LOCATION')),
+    apple: {
+      passTypeId: env('APPLE_PASS_TYPE_ID'), teamId: env('APPLE_TEAM_ID'),
+      cert: pem('APPLE_PASS_CERT'), key: pem('APPLE_PASS_KEY'), wwdr: pem('APPLE_WWDR_CERT'),
+      pushUrl: 'https://api.push.apple.com' // só os testes trocam
+    },
+    google: { issuerId: env('GOOGLE_WALLET_ISSUER_ID'), credentials: env('GOOGLE_WALLET_CREDENTIALS') || env('FIREBASE_SERVICE_ACCOUNT_JSON') }
   },
 
   // Indicadores sincronizados automaticamente a cada N horas (0 = só manual).
