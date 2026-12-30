@@ -46,11 +46,14 @@ const { selectProduct, getQueueItem, updateContent } = await import('../server/s
 // Claude falso: 1ª chamada = pesquisa (pausa uma vez, como numa busca longa); 2ª = o anúncio em JSON.
 const requests = [];
 let listingAnswer;
+const goodCheck = { sameProduct: true, sizeOk: true, photosOk: true, textOk: true, dimsFromPage: true, problems: [] };
+let checkAnswer = goodCheck;
 agent.setAgentClient({
   messages: {
     async create(params) {
       requests.push(params);
       const usage = { input_tokens: 20_000, output_tokens: 1_500, server_tool_use: { web_search_requests: 2 } };
+      if (params.system.startsWith('Você confere anúncios')) return { stop_reason: 'end_turn', usage: { input_tokens: 4_000, output_tokens: 200 }, content: [{ type: 'text', text: JSON.stringify(checkAnswer) }] };
       if (params.tools && requests.length === 1) {
         return { stop_reason: 'pause_turn', usage, content: [{ type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'ração pitty 15 kg' } }] };
       }
@@ -98,8 +101,8 @@ test('mandou preparar: o agente pesquisa, pega a foto certa e preenche; fica par
   assert.equal(item.content.imageRefs.length, 1);
   assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR, item.content.imageRefs[0])));
   assert.deepEqual(item.agent.sources, [PAGE, 'https://outra-loja.com.br/pitty']);
-  // Custo: 3 chamadas ao Claude (pausa + fim da pesquisa + anúncio) e 4 buscas.
-  assert.equal(item.agent.usage.calls, 3);
+  // Custo: 4 chamadas ao Claude (pausa + fim da pesquisa + anúncio + segunda conferência) e 4 buscas.
+  assert.equal(item.agent.usage.calls, 4);
   assert.equal(item.agent.usage.searches, 4);
   assert.ok(item.agent.costUsd > 0.04 && item.agent.costUsd < 0.06, String(item.agent.costUsd));
   // Medidas da embalagem: nunca em branco; quando estimadas, ficam marcadas e com recado para conferir.

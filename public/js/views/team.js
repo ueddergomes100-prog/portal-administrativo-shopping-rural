@@ -5,6 +5,21 @@ import { get, post, patch, api } from '../api.js';
 import { esc, icon, relative, pageHead, button, field, openModal, closeTopLayer, toast, confirmDialog, tag, initials } from '../ui.js';
 import { ROLES, ROLE_KEYS } from '../../shared/domain.js';
 
+// "Publicar sozinho": o que o dono manda vender o agente de IA prepara e coloca à venda, sem esperar ninguém.
+function autopilotPanel(owner, on, pending = 0) {
+  return `<section class="panel" aria-labelledby="autopilotTitle">
+    <div class="panel-head"><h2 id="autopilotTitle">Anúncios feitos pelo agente de IA</h2></div>
+    ${owner
+      ? `<label class="check"><input type="checkbox" data-change="autopilot"${on ? ' checked' : ''}><span><strong>Publicar sozinho o que eu mandar vender</strong></span></label>
+        <input type="hidden" id="autoPending" value="${pending}">`
+      : `<p><strong>${on ? 'O agente publica sozinho' : 'Os anúncios esperam aprovação'}</strong> <span class="muted">(só o dono muda)</span></p>`}
+    <p class="hint"><strong>Marcada:</strong> quem pode aprovar escolhe o produto, o preço e onde vender; o agente faz as fotos e o texto, confere
+      tudo de novo e já coloca à venda no site e, com a loja ligada, na Shopee. Se ficar em dúvida, não publica: o anúncio aparece
+      em <strong>Precisa de você</strong>, com o motivo.<br><strong>Desmarcada:</strong> o agente só prepara, e cada anúncio espera aprovação.
+      <br>O Mercado Livre continua sendo anunciado à mão.</p>
+  </section>`;
+}
+
 function workflowPanel(owner, split, hasSiteTeam) {
   const how = `<p class="hint"><strong>Marcada:</strong> o dono escolhe os produtos (um por um ou vários de uma vez) e manda preparar;
     a pessoa de Vendas na internet cadastra fotos e texto e manda para aprovação; o dono (ou o gerente que pode aprovar) aprova;
@@ -27,8 +42,8 @@ export default {
   roles: ['owner', 'manager'],
 
   async load() {
-    const [people, { workflow }] = await Promise.all([get('/users'), get('/settings/workflow')]);
-    return { ...people, workflow };
+    const [people, { workflow, pendingForAuto }] = await Promise.all([get('/users'), get('/settings/workflow')]);
+    return { ...people, workflow, pendingForAuto };
   },
 
   render({ user, data }) {
@@ -40,6 +55,7 @@ export default {
       actions: owner ? button('Cadastrar pessoa', { action: 'new', icon: 'plus', variant: 'primary' }) : ''
     })}
     ${workflowPanel(owner, data.workflow?.split === true, hasSiteTeam)}
+    ${autopilotPanel(owner, data.workflow?.autopilot === true, data.pendingForAuto || 0)}
     <div class="role-guide">${ROLE_KEYS.map(r => `<div><strong>${esc(ROLES[r].label)}</strong><p>${esc(ROLES[r].description)}</p></div>`).join('')}</div>
     <section class="panel flush"><div class="table-wrap"><table class="table">
       <thead><tr><th scope="col">Pessoa</th><th scope="col">Função</th><th scope="col">Aprova</th><th scope="col">Acesso</th><th scope="col">Último acesso</th>${owner ? '<th scope="col"><span class="sr-only">Ações</span></th>' : ''}</tr></thead>
@@ -54,6 +70,29 @@ export default {
   },
 
   changes: {
+    async autopilot(ctx, el) {
+      const autopilot = el.checked;
+      const pending = Number(document.getElementById('autoPending')?.value) || 0;
+      const also = !pending ? '' : pending === 1 ? ' O anúncio que já estava pendente também entra.' : ` Os ${pending} anúncios que já estavam pendentes também entram.`;
+      const ok = await confirmDialog({
+        title: autopilot ? 'Deixar o agente publicar sozinho?' : 'Voltar a esperar aprovação?',
+        text: autopilot
+          ? 'O que você (ou o gerente que pode aprovar) mandar vender daqui para a frente vai ao ar sem ninguém conferir antes. O agente só para quando ficar em dúvida.' + also
+          : 'O agente continua preparando as fotos e o texto, mas nada vai ao ar sem aprovação.',
+        confirmLabel: autopilot ? 'Publicar sozinho' : 'Esperar aprovação'
+      });
+      if (ok === null) { el.checked = !autopilot; return; }
+      try {
+        const { workflow, included } = await api('/settings/workflow', { method: 'PUT', body: { autopilot } });
+        ctx.setWorkflow(workflow);
+        toast(workflow.autopilot ? `Pronto: o agente publica sozinho.${included ? ` Já começou pelos ${included} pendentes.` : ''}` : 'Pronto: os anúncios esperam aprovação.');
+      } catch (error) {
+        el.checked = !autopilot;
+        toast(error.message, 'danger');
+        return;
+      }
+      await ctx.refresh();
+    },
     // Caixinha "Cada um faz a sua parte": confirma com as mesmas palavras e grava no servidor.
     async workflow(ctx, el) {
       const split = el.checked;

@@ -196,7 +196,10 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
   **Aprovar já coloca no site** (`publishWhenApproved` em `queue.js`, quando os dados do site estão completos).
   **Agente de IA** (`server/services/listing-agent.js`, liga com `ANTHROPIC_API_KEY`): quando o dono manda
   preparar, pesquisa o produto na internet, tira as fotos das páginas, preenche só o que está em branco e
-  deixa em Preparando para Vendas na internet conferir (detalhes em docs/INTEGRACOES.md).
+  deixa em Preparando para Vendas na internet conferir (detalhes em docs/INTEGRACOES.md). Uma segunda conferência
+  aponta as dúvidas (`agent.doubts`). **Publicar sozinho** (Ajustes → Equipe, só o dono liga; `settings/workflow.autopilot`,
+  desligado por padrão): o que quem pode aprovar manda vender leva `autoPublish` e, sem dúvida nenhuma, vai ao site e
+  à Shopee ligada sem aprovação; com dúvida, para em “Precisa de você”. Devolver, pausar ou guardar tira a marca.
   "Colocar à venda no site" entra no catálogo (preço novo vale na hora; "Tirar do site" remove);
   Mercado Livre com link marcado à mão; preço alterado marca "atualizar anúncio". "À venda" quando todos
   os canais concluírem.

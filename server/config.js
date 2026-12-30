@@ -59,7 +59,7 @@ export const config = {
   // e a pessoa de Vendas na internet prepara tudo à mão, como antes.
   agent: {
     apiKey: env('ANTHROPIC_API_KEY'),
-    model: env('AGENT_MODEL', 'claude-haiku-5-5')
+    model: env('AGENT_MODEL', 'claude-sonnet-5-6')
   },
   bootstrapOwnerEmail: env('BOOTSTRAP_OWNER_EMAIL').toLowerCase(),
 

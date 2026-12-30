@@ -139,17 +139,29 @@ Para ver as telas sem conta: `node tests/helpers/fake-shopee.js` e o portal em m
 
 ## Agente de IA dos anúncios (Anthropic / Claude)
 - Liga com `ANTHROPIC_API_KEY` na Vercel (console.anthropic.com → API Keys; crédito em Billing; limite de
-  gasto por mês em Limits). `AGENT_MODEL` troca o modelo (padrão `claude-haiku-5-5`, o econômico).
+  gasto por mês em Limits). `AGENT_MODEL` troca o modelo (padrão `claude-sonnet-5-6`, mais preciso; o econômico é
+  `claude-haiku-5-5`). Se a variável já existir na Vercel, vale o que está lá.
 - Quando o dono manda preparar (um ou vários), cada anúncio entra na fila do agente (`agent.status`
   `pending` → `running` → `done`/`failed`) e roda em segundo plano depois da resposta (`waitUntil`):
-  1. pesquisa na internet (ferramentas `web_search_20250305` e `web_fetch_20250910`, até 4 buscas e 3
-     páginas) e um relatório com as páginas do produto exato;
+  1. pesquisa na internet (ferramentas `web_search_20250305` e `web_fetch_20250910`, até 6 buscas e 4
+     páginas; com código de barras, começa por ele) e um relatório com as páginas do produto exato;
   2. o portal abre essas páginas e tira as fotos (JSON-LD `Product.image`, `og:image`, galerias), baixa as
      de pelo menos 300 px (até 3 MB, só https e endereço público);
   3. o Claude olha as fotos e devolve o anúncio em JSON fixo (`output_config.format`);
   4. grava só o que estava em branco (nada que a equipe preencheu é trocado), deixa em **Preparando**
-     e avisa Vendas na internet. Nunca manda para aprovação sozinho.
-- Custo de cada anúncio em `agent.costUsd` (tabela de preços em `listing-agent.js`, lida em 01/12/2026) e
+     e avisa Vendas na internet;
+  5. segunda conferência, em outra conversa: mesmo produto, tamanho, fotos, texto e se as medidas vieram mesmo de uma
+     página. O tamanho do título também é comparado com o do sistema por conta simples (`sizeConflict`). As dúvidas
+     ficam em `agent.doubts`.
+- **Publicar sozinho** (Ajustes → Equipe, só o dono; desligado por padrão): vale para o que for mandado vender por quem pode
+  aprovar e, na hora em que o dono liga, para o que já estava pendente (`includePending`; menos o que ele devolveu para
+  corrigir). O pendente que ainda não foi para aprovação passa de novo pelo agente, para ter a segunda conferência. Sem dúvida: aprova em nome dessa pessoa, entra no site e, com a loja ligada, na Shopee.
+  Com dúvida (inclusive medida estimada, remédio ou veneno em marketplace): grupo "Precisa de você"; quem corrige toca em
+  "Colocar à venda". Nunca repete na Shopee o que já saiu numa planilha. A recusa dela fica no cartão.
+- A fila anda sem ninguém no portal: a batida do conector (`agentTick`, no máximo 1 leitura a cada 2 min) retoma o que sobrou.
+- Código de barras da unidade: o portal já aceita `codigo_barras` (ou `ean`) por produto, mas a API local da loja e o
+  conector instalado lá ainda precisam mandar. Sem ele, a pesquisa vai pelo nome.
+- Custo de cada anúncio em `agent.costUsd` (tabela de preços em `listing-agent.js`, lida em 30/12/2026) e
   total do mês no cartão da tela **Conexões**. Erro de chave ou de crédito aparece lá também.
 - O que não couber nos 300 s de uma chamada continua quando alguém abre **Anúncios**, na próxima escolha
   ou no Cron diário. Na ficha: "Preparar com IA", "Tentar de novo" e "Pesquisar de novo".

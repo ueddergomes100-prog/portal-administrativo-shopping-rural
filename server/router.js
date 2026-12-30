@@ -7,12 +7,12 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove, shopeeForm, publishToShopee } from './services/queue.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove, shopeeForm, publishToShopee, includePending, pendingForAuto } from './services/queue.js';
 import { startLink, finishLink, unlink } from './services/shopee-link.js';
 import { searchCategories } from './services/shopee-listing.js';
 import { sheetScreen, downloadSheet, confirmSheet, saveSheetBoxes, sheetPhoto } from './services/shopee-sheet.js';
 import { shopeeTick, shopeeDaily, syncShopeeNow } from './services/shopee-orders.js';
-import { runInBackground as runListingAgent, agentEnabled } from './services/listing-agent.js';
+import { runInBackground as runListingAgent, agentEnabled, agentTick } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
   siteContact, siteNewsletter, siteRestockAlert
@@ -118,6 +118,7 @@ const routes = [
     if (allIds) result.received = allIds.length;
     await recordUniplusHeartbeat(result, { force: mode === 'full' });
     await shopeeTick().catch(error => console.error('[shopee] batida:', error.message)); // a cada 10 min: pedidos e o que falhou
+    await agentTick().catch(error => console.error('[agente] batida:', error.message)); // a fila anda sem ninguém no portal
     return result;
   }, { auth: 'connector', bodyLimit: 4_000_000 }],
 
@@ -209,8 +210,12 @@ const routes = [
   ['GET', '/api/settings/channels', async () => ({ channels: await getChannels() })],
   ['PUT', '/api/settings/channels', async ({ user, body }) => ({ channels: await updateChannels(user, body) })],
   // Como o trabalho é dividido: { split } ("Cada um faz a sua parte"). Só o dono muda.
-  ['GET', '/api/settings/workflow', async () => ({ workflow: await getWorkflow() })],
-  ['PUT', '/api/settings/workflow', async ({ user, body }) => ({ workflow: await updateWorkflow(user, body) })],
+  ['GET', '/api/settings/workflow', async ({ user }) => ({ workflow: await getWorkflow(), pendingForAuto: await pendingForAuto(user) })],
+  ['PUT', '/api/settings/workflow', async ({ user, body }) => {
+    const workflow = await updateWorkflow(user, body);
+    // Ligou "Publicar sozinho": o que já estava pendente entra junto (a tela avisa quantos antes de confirmar).
+    return { workflow, included: body?.autopilot === true ? await includePending(user) : 0 };
+  }],
   ['GET', '/api/settings/categories', ({ user }) => listSiteCategories(user)],
   ['PUT', '/api/settings/categories', ({ user, body }) => updateSiteCategories(user, body)],
   ['GET', '/api/settings/shipping', () => shippingScreen()],

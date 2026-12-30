@@ -54,6 +54,8 @@ export function mapProduct(item) {
     cost,
     stock,
     unit: String(item.unidade ?? '').trim(),
+    // Código de barras da unidade (o das embalagens vem em cada uma): é o que mais acerta a pesquisa do agente.
+    barcode: String(item.codigo_barras ?? item.codigoBarras ?? item.ean ?? item.barcode ?? '').trim(),
     packages: mapPackages(item.embalagens ?? item.packages, stock, cost)
   };
 }
@@ -70,7 +72,7 @@ export async function fetchUniplusCatalog() {
 }
 
 // Campos que vêm do UniPlus. Só grava no banco o produto em que algum deles mudou.
-const FIELDS = ['sku', 'name', 'category', 'basePrice', 'cost', 'stock', 'unit', 'packages'];
+const FIELDS = ['sku', 'name', 'category', 'basePrice', 'cost', 'stock', 'unit', 'barcode', 'packages'];
 // Objetos/arrays precisam ser serializados: `String(array)` viraria apenas
 // "[object Object]" e uma alteração de preço ou fator da embalagem passaria
 // despercebida pelo conector.

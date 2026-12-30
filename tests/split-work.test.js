@@ -29,7 +29,7 @@ const content = {
 test('desmarcada (padrão): o dono escolhe e também cadastra', async () => {
   await getStore().bulkSet(C.products, products);
   await getStore().set(C.users, owner.id, owner);
-  assert.deepEqual(await getWorkflow(), { split: false });
+  assert.deepEqual(await getWorkflow(), { split: false, autopilot: false });
 
   const item = await selectProduct(owner, { productId: 'p1', channels: [{ id: 'site' }] });
   assert.equal(item.can.editContent, true);
@@ -42,8 +42,8 @@ test('só o dono marca, e só com alguém em Vendas na internet', async () => {
   await assert.rejects(() => updateWorkflow(manager, { split: true }), /Só o dono/);
   await assert.rejects(() => updateWorkflow(owner, { split: true }), /Vendas na internet/);
   await getStore().set(C.users, site.id, site);
-  assert.deepEqual(await updateWorkflow(owner, { split: true }), { split: true });
-  assert.deepEqual(await getWorkflow(), { split: true });
+  assert.deepEqual(await updateWorkflow(owner, { split: true }), { split: true, autopilot: false });
+  assert.deepEqual(await getWorkflow(), { split: true, autopilot: false });
 });
 
 test('marcada: o dono manda preparar vários; só Vendas na internet cadastra; o dono aprova', async () => {
@@ -80,7 +80,7 @@ test('marcada: o dono manda preparar vários; só Vendas na internet cadastra; o
 });
 
 test('desmarcar devolve tudo ao dono', async () => {
-  assert.deepEqual(await updateWorkflow(owner, { split: false }), { split: false });
+  assert.deepEqual(await updateWorkflow(owner, { split: false }), { split: false, autopilot: false });
   const item = (await getStore().list(C.queue)).find(i => i.productId === 'p3');
   assert.equal((await getQueueItem(owner, item.id)).can.editContent, true);
   await updateContent(owner, item.id, content);

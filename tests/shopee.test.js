@@ -198,6 +198,30 @@ test('dados faltando e escolhas erradas: explica, sem mandar nada', async () => 
   assert.deepEqual(next.tax, { same_state_cfop: '5102', origin: '0' }, 'CFOP lembrado; NCM é de cada produto');
 });
 
+test('publicar sozinho: mandado vender e aprovado vai para a Shopee sem ninguém tocar', async () => {
+  const { updateWorkflow } = await import('../server/services/settings.js');
+  await updateWorkflow(owner, { autopilot: true });
+  const autoPublish = { id: owner.id, name: owner.name, at: '2026-12-30' };
+  const count = () => fake.state.items.size;
+  const before = count();
+  const good = await approved('sozinho');
+  await store.update(C.queue, good, { autoPublish });
+  assert.equal((await queue.publishAutoOnShopee(good)).stage, 'published');
+  assert.equal(count(), before + 1);
+  assert.equal(await queue.publishAutoOnShopee(good), null, 'segunda rodada não repete');
+  // Sem estoque, já baixado na planilha ou não mandado pelo dono: não cria nada.
+  const empty = await approved('sozinho-vazio', { stock: 0 });
+  await store.update(C.queue, empty, { autoPublish });
+  assert.match((await queue.publishAutoOnShopee(empty)).listings.shopee.contentError, /Sem estoque/);
+  assert.equal(await queue.publishAutoOnShopee(empty), null, 'espera alguém ver o motivo');
+  const sheet = await approved('sozinho-planilha');
+  await store.update(C.queue, sheet, { autoPublish, listings: { shopee: { status: 'idle', sheetAt: '2026-12-16' } } });
+  assert.equal(await queue.publishAutoOnShopee(sheet), null);
+  assert.equal(await queue.publishAutoOnShopee(await approved('sozinho-sem-dono')), null);
+  assert.equal(count(), before + 1);
+  await updateWorkflow(owner, { autopilot: false });
+});
+
 test('dois toques no botão criam um anúncio só', async () => {
   const id = await approved('duplo');
   const before = fake.count('/api/v2/product/add_item');

@@ -15,12 +15,12 @@ import { notify, shortList } from './push.js';
 import { config } from '../config.js';
 import { siteProductUrl, touchCatalog, withDeferredCatalog } from './catalog.js';
 import { siteCategoryIds } from './categories.js';
-import { agentEnabled, queueForAgent, hasWaitingAgent, runInBackground } from './listing-agent.js';
+import { AGENT_USER, agentEnabled, queueForAgent, hasWaitingAgent, runInBackground } from './listing-agent.js';
 import { inBackground } from '../background.js';
 import { linkedShopId } from '../integrations/shopee.js';
 import { setIntegrationState } from './integrations.js';
 import { listingForm, readChoices, savedChoices, createItem, updateItem, inspectItem, parseItemRef, shopeeItemUrl } from './shopee-listing.js';
-import { waitsForSheet } from './shopee-sheet.js';
+import { waitsForSheet, REGULATED, plain } from './shopee-sheet.js';
 import { isAuto, trackItem, hideItem, entryOf, wantedFor, pushPending, pushInBackground } from './shopee-sync.js';
 import {
   QUEUE_STAGES, QUEUE_TRANSITIONS, PRIORITIES, availableTransitions, findTransition, roleMatches, canApprove, channelFees, marginOf, slugify,
@@ -38,6 +38,42 @@ export async function requirePreparer(user, what) {
   throw forbidden(workflow.split
     ? `Na sua loja cada um faz a sua parte: quem ${what} é a pessoa de Vendas na internet. Você aprova quando ela mandar.`
     : `Quem ${what} é a pessoa das vendas na internet, o dono ou o gerente.`);
+}
+
+// "Publicar sozinho" (Ajustes › Equipe): quem pode aprovar mandou vender, e isso já vale como aprovação.
+// A marca fica no anúncio com o nome de quem mandou; devolver, pausar ou arquivar tira a marca.
+async function autoStamp(user) {
+  return (await getWorkflow()).autopilot && canApprove(user) ? { id: user.id, name: user.name, at: now() } : null;
+}
+// Quem mandou vender, se a chave continua ligada e a pessoa ainda pode aprovar. Senão, null (espera aprovação).
+async function autoApprover(item) {
+  if (!item.autoPublish || !(await getWorkflow()).autopilot) return null;
+  const boss = await getStore().get(C.users, item.autoPublish.id);
+  return boss && boss.active !== false && canApprove(boss) ? boss : null;
+}
+
+// Já escolhidos e ainda não à venda, que entram junto quando o dono liga "Publicar sozinho". Fica de fora o
+// que ele devolveu para corrigir: esse espera aprovação de novo.
+const returned = item => item.stage === 'preparing' && [...(item.stageHistory || [])].reverse().find(h => h.to === 'preparing')?.from?.match?.(/review|approved|published/);
+const canJoin = item => !item.autoPublish && ['selected', 'preparing', 'review', 'approved'].includes(item.stage) && !returned(item);
+export async function pendingForAuto(user) {
+  if (user.role !== 'owner') return 0;
+  return (await getStore().list(C.queue)).filter(canJoin).length;
+}
+export async function includePending(user) {
+  const auto = await autoStamp(user);
+  if (!auto || !agentEnabled()) return 0;
+  const store = getStore();
+  const items = (await store.list(C.queue)).filter(canJoin);
+  for (const item of items) if (['review', 'approved'].includes(item.stage)) await store.update(C.queue, item.id, { autoPublish: auto });
+  // Os que ainda não foram para aprovação passam pelo agente (de novo, se já tinham passado): só vai ao ar
+  // sozinho o que teve a segunda conferência.
+  await queueForAgent(items.filter(i => ['selected', 'preparing'].includes(i.stage)), { by: user.name, auto });
+  if (items.length) {
+    runInBackground();
+    await audit(user, { action: 'queue.auto_pending', entity: 'queue', summary: `Mandou publicar sozinho ${items.length} anúncio(s) que já estavam pendentes` });
+  }
+  return items.length;
 }
 
 // O responsável pelo site só vê o que é relevante para ele (sem itens arquivados).
@@ -60,7 +96,7 @@ function liteItem(item) {
   return {
     ...rest,
     content: { title: content?.title || '', imageRefs: (content?.imageRefs || []).slice(0, 1) },
-    agent: agent ? { status: agent.status, dimsEstimated: !!agent.dimsEstimated } : undefined
+    agent: agent ? { status: agent.status, dimsEstimated: !!agent.dimsEstimated, doubts: agent.doubts || [] } : undefined
   };
 }
 
@@ -80,9 +116,11 @@ async function decorated(item, user) {
 
 function decorate(item, user, workflow, shopeeLinked = false) {
   const preparer = isPreparer(user, workflow);
+  const auto = !!item.autoPublish && workflow.autopilot;
   const out = {
     ...item,
-    transitions: availableTransitions(QUEUE_TRANSITIONS, item.stage, user, { workflow }).map(t => ({ to: t.to, label: t.label, requires: t.requires || null })),
+    transitions: availableTransitions(QUEUE_TRANSITIONS, item.stage, user, { workflow }).map(t => ({ to: t.to, label: auto && t.to === 'review' ? 'Colocar à venda' : t.label, requires: t.requires || null })),
+    auto,
     can: {
       editPricing: isPricer(user) && !['archived', 'blocked'].includes(item.stage),
       // Trocar a variação (KG → saco, unidade → caixa) em qualquer etapa: quem prepara também pode.
@@ -190,7 +228,7 @@ export async function selectProduct(user, input, { silent = false } = {}) {
   const pricing = await readChannels(input, selling);
   const item = {
     productId: product.id,
-    productSnapshot: { sku: product.sku, name: product.name, category: product.category, basePrice: selling.basePrice, stock: selling.stock, cost: selling.cost ?? null, unit: product.unit || '' },
+    productSnapshot: { sku: product.sku, name: product.name, category: product.category, basePrice: selling.basePrice, stock: selling.stock, cost: selling.cost ?? null, unit: product.unit || '', barcode: product.barcode || '' },
     sellAs,
     stage: 'selected',
     ...pricing,
@@ -215,7 +253,7 @@ export async function selectProduct(user, input, { silent = false } = {}) {
   });
   if (silent) return decorated(saved, user);
   // Com o agente de IA ligado, ele prepara e a pessoa de Vendas na internet é avisada quando ficar pronto.
-  if (await queueForAgent([saved], { by: user.name })) return decorated((await store.get(C.queue, saved.id)) || saved, user);
+  if (await queueForAgent([saved], { by: user.name, auto: await autoStamp(user) })) return decorated((await store.get(C.queue, saved.id)) || saved, user);
   await notifyToPrepare(user, [saved]);
   return decorated(saved, user);
 }
@@ -230,7 +268,7 @@ export async function requestAgent(user, id) {
   if (!isPreparer(user, workflow) && !canApprove(user)) throw forbidden('Quem pede para o agente preparar é a pessoa de Vendas na internet, o dono ou o gerente.');
   if (!['selected', 'preparing'].includes(item.stage)) throw badRequest('O agente só prepara anúncios nas etapas "Escolhido" ou "Preparando".');
   if (['pending', 'running'].includes(item.agent?.status)) throw conflict('O agente já está preparando este anúncio.');
-  await queueForAgent([item], { by: user.name });
+  await queueForAgent([item], { by: user.name, auto: await autoStamp(user) });
   await audit(user, { action: 'queue.agent', entity: 'queue', entityId: id, summary: `Pediu para o agente de IA preparar ${item.productSnapshot.name}` });
   return decorated(await store.get(C.queue, id), user);
 }
@@ -337,7 +375,7 @@ export async function repriceItem(user, item, input, extra = {}) {
   const patch = {
     ...pricing,
     listings,
-    productSnapshot: { ...item.productSnapshot, basePrice: selling.basePrice, stock: selling.stock, cost: selling.cost ?? null, unit: product.unit || '' },
+    productSnapshot: { ...item.productSnapshot, basePrice: selling.basePrice, stock: selling.stock, cost: selling.cost ?? null, unit: product.unit || '', barcode: product.barcode || '' },
     sellAs,
     priority: clean.oneOf(input.priority ?? item.priority, PRIORITIES, { label: 'Prioridade' }),
     notes: clean.text(input.notes ?? item.notes, { max: 2000, label: 'Observação' }),
@@ -490,7 +528,7 @@ export async function bulkAgent(user, input = {}, { quiet = false, keepDone = nu
     queued.push(item);
   }
   if (queued.length) {
-    await queueForAgent(queued, { by: user.name });
+    await queueForAgent(queued, { by: user.name, auto: await autoStamp(user) });
     await audit(user, { action: 'queue.agent_bulk', entity: 'queue', summary: `Pediu para o agente de IA preparar ${queued.length} anúncio(s): ${shortList(queued.map(nameOf))}` });
   }
   return { queued: queued.length, skipped };
@@ -554,7 +592,7 @@ export async function bulkSendForApproval(user, input = {}) {
       }
     }
   });
-  await notifyToApprove(user, sent);
+  await notifyToApprove(user, sent.filter(i => i.stage === 'review'));
   return { results };
 }
 
@@ -727,6 +765,8 @@ export async function transitionQueue(user, id, { to, note }, { silent = false, 
   const history = [...(item.stageHistory || []), { from: item.stage, to, at: now(), by: user.name, note: cleanNote }].slice(-50);
   const patch = { stage: to, stageHistory: history, updatedAt: now(), updatedBy: user.id };
   if (to === 'approved') patch.approvedBy = { id: user.id, name: user.name, at: now() };
+  // Devolvido, pausado ou arquivado: volta ao caminho com aprovação até alguém mandar vender de novo.
+  if (item.autoPublish && (['blocked', 'archived'].includes(to) || (to === 'preparing' && item.stage !== 'selected'))) patch.autoPublish = null;
   // Bloquear ou arquivar tira o produto do site na hora e pausa na Shopee ligada (se ela não responder,
   // o portal continua tentando). Nos outros marketplaces, a equipe pausa no painel.
   if (['blocked', 'archived'].includes(to)) {
@@ -746,8 +786,49 @@ export async function transitionQueue(user, id, { to, note }, { silent = false, 
     summary: `${item.productSnapshot.name}: ${QUEUE_STAGES[item.stage].label} → ${QUEUE_STAGES[to].label}${cleanNote ? ` (${cleanNote})` : ''}`,
     before: { stage: item.stage }, after: { stage: to }
   });
+  if (to === 'review' && saved.autoPublish) {
+    const boss = await autoApprover(saved);
+    if (!boss) saved = await store.update(C.queue, id, { autoPublish: null }); // quem mandou não aprova mais: espera o dono
+    else {
+      const done = await transitionQueue(boss, id, { to: 'approved', note: 'Publicado sozinho: já tinha mandado vender' }, { silent, takenSlugs });
+      return decorated((await publishAutoOnShopee(id)) || done, user);
+    }
+  }
   if (!silent) await notifyStage(user, item, saved, cleanNote);
   return decorated(saved, user);
+}
+
+// Falta ir para a Shopee sozinho? Nunca o que já está lá, o que já foi numa planilha (sairia repetido)
+// nem o que ela já recusou (espera alguém ver o motivo).
+export function waitsForShopee(item) {
+  const l = item.listings?.shopee || {};
+  return !!item.autoPublish && item.stage === 'approved' && (item.channels || []).some(c => c.id === 'shopee')
+    && l.status !== 'done' && !l.sheetAt && !l.contentError;
+}
+// Estava esperando aprovação quando o dono ligou a chave: aprova em nome dele.
+export async function approveOnItsOwn(id) {
+  const store = getStore();
+  const item = await store.get(C.queue, id);
+  if (item?.stage !== 'review' || !item.autoPublish) return null;
+  const boss = await autoApprover(item);
+  if (!boss) { await store.update(C.queue, id, { autoPublish: null }); return null; }
+  const done = await transitionQueue(boss, id, { to: 'approved', note: 'Publicado sozinho: já tinha mandado vender' }, { silent: true });
+  return (await publishAutoOnShopee(id)) || done;
+}
+export async function publishAutoOnShopee(id) {
+  const store = getStore();
+  const item = await store.get(C.queue, id);
+  if (!item || !waitsForShopee(item) || !(await linkedShopId()) || !(await autoApprover(item))) return null;
+  try {
+    const { stock } = wantedFor(item, await getProduct(item.productId));
+    if (REGULATED.test(plain(`${item.content?.title} ${item.productSnapshot?.name}`))) throw badRequest('Parece remédio ou veneno, e a Shopee pode proibir. Se puder vender lá, toque em “Colocar à venda na Shopee”.');
+    if (!(stock > 0)) throw badRequest('Sem estoque no sistema da loja. Quando chegar, toque em “Colocar à venda na Shopee”.');
+    await publishToShopee(AGENT_USER, id, { auto: true });
+  } catch (error) {
+    if (error.offline) return null; // Shopee fora do ar: a próxima rodada tenta de novo
+    await store.merge(C.queue, id, { listings: { shopee: { contentError: error.message } } });
+  }
+  return store.get(C.queue, id);
 }
 
 // Quando todos os canais escolhidos estão publicados, o item vai para "Publicado".
@@ -898,7 +979,7 @@ export async function bulkSelect(user, input) {
     }
   }
   // Um aviso só para o lote. Com o agente de IA ligado, o aviso vem quando ele terminar.
-  if (!(await queueForAgent(sent, { by: user.name }))) await notifyToPrepare(user, sent);
+  if (!(await queueForAgent(sent, { by: user.name, auto: await autoStamp(user) }))) await notifyToPrepare(user, sent);
   return { results };
 }
 

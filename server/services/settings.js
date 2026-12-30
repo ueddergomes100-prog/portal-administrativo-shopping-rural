@@ -1,6 +1,7 @@
 // Configurações da loja editáveis pelo dono: canais de venda e taxas; como o trabalho é dividido.
 // Documento `settings/channels` = { items: [...] }. Sem documento salvo, vale DEFAULT_CHANNELS.
-// Documento `settings/workflow` = { split }. Sem documento salvo, o dono faz tudo (split: false).
+// Documento `settings/workflow` = { split, autopilot }. Sem documento salvo, o dono faz tudo e nada é
+// publicado sozinho. `autopilot`: o que o dono manda vender o agente prepara e publica (listing-agent.js).
 import { getStore, C } from '../store/index.js';
 import { audit } from '../audit.js';
 import { badRequest, forbidden, clean } from '../http.js';
@@ -14,30 +15,40 @@ let workflowCache = null;
 export async function getWorkflow() {
   if (workflowCache && Date.now() - workflowCache.at < WORKFLOW_TTL) return workflowCache.value;
   const doc = await getStore().get(C.settings, 'workflow');
-  const value = { split: doc?.split === true };
+  const value = { split: doc?.split === true, autopilot: doc?.autopilot === true };
   workflowCache = { at: Date.now(), value };
   return value;
 }
 
 export async function updateWorkflow(user, input) {
   if (user.role !== 'owner') throw forbidden('Só o dono muda como o trabalho é dividido.');
-  const split = input?.split === true;
+  const before = await getWorkflow();
+  // Cada caixinha manda só a sua: a outra continua como estava.
+  const after = {
+    split: input?.split === undefined ? before.split : input.split === true,
+    autopilot: input?.autopilot === undefined ? before.autopilot : input.autopilot === true
+  };
+  const { split, autopilot } = after;
   const store = getStore();
-  if (split) {
+  if (split && !before.split) {
     const users = await store.list(C.users);
     if (!users.some(u => u.role === 'site' && u.active !== false)) {
       throw badRequest('Para dividir o trabalho, cadastre antes uma pessoa na função “Vendas na internet” (botão Cadastrar pessoa). É ela quem vai preparar os anúncios.');
     }
   }
-  const before = await getWorkflow();
-  await store.set(C.settings, 'workflow', { split, updatedAt: new Date().toISOString(), updatedBy: user.id });
-  workflowCache = { at: Date.now(), value: { split } };
-  await audit(user, {
+  await store.set(C.settings, 'workflow', { ...after, updatedAt: new Date().toISOString(), updatedBy: user.id });
+  workflowCache = { at: Date.now(), value: after };
+  if (split !== before.split) await audit(user, {
     action: 'settings.workflow', entity: 'settings', entityId: 'workflow',
     summary: split ? 'Ligou “Cada um faz a sua parte”: a pessoa de Vendas na internet prepara e coloca à venda' : 'Desligou “Cada um faz a sua parte”: o dono e o gerente também preparam e colocam à venda',
-    before, after: { split }
+    before, after
   });
-  return { split };
+  if (autopilot !== before.autopilot) await audit(user, {
+    action: 'settings.workflow', entity: 'settings', entityId: 'workflow',
+    summary: autopilot ? 'Ligou “Publicar sozinho”: o que o dono manda vender o agente de IA prepara e publica' : 'Desligou “Publicar sozinho”: os anúncios voltam a esperar aprovação',
+    before, after
+  });
+  return after;
 }
 
 export async function getChannels() {

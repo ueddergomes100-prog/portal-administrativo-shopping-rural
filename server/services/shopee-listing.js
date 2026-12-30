@@ -108,7 +108,8 @@ async function shippingFor(weight, dims) {
 // ---------------------------------------------------------------------------
 export const weightOf = c => Number(c.weightKg || (c.measureUnit === 'kg' ? c.measureValue : 0)) || 0;
 export function barcodeOf(item) {
-  const code = String(item.sellAs?.barcode || '').replace(/\D/g, '');
+  // Vendendo a embalagem, vale o código dela; nunca o da unidade.
+  const code = String((item.sellAs ? item.sellAs.barcode : item.productSnapshot?.barcode) || '').replace(/\D/g, '');
   return [8, 12, 13, 14].includes(code.length) ? code : '';
 }
 

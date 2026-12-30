@@ -31,12 +31,18 @@ const HOW = [
   ['Vender', 'Depois de aprovado, “Colocar à venda no site” (e anunciar na Shopee e no Mercado Livre).']
 ];
 
+// Mandado vender sozinho, mas o agente ficou em dúvida: espera por gente.
+const needsPerson = item => !!item.auto && item.stage === 'preparing' && item.agent?.status === 'done' && item.agent.doubts?.length > 0;
+// O que ainda está em dúvida (a de peso e medidas sai quando alguém mede).
+const openDoubts = a => (a?.doubts || []).filter(d => a.dimsEstimated || !d.startsWith('Peso e medidas'));
+
 // Situação do agente de IA no cartão do anúncio.
 function agentTag(item) {
   if (!['selected', 'preparing'].includes(item.stage)) return '';
   const s = item.agent?.status;
   if (s === 'pending' || s === 'running') return tag('IA preparando', 'info');
-  if (s === 'done') return tag('IA preparou: conferir', 'ok');
+  if (needsPerson(item)) return tag('Precisa de você', 'warn');
+  if (s === 'done') return item.auto ? tag('Indo para a venda', 'info') : tag('IA preparou: conferir', 'ok');
   if (s === 'failed') return tag('IA não conseguiu', 'danger');
   return '';
 }
@@ -85,10 +91,12 @@ function groupsOf(allItems, state, user) {
   if (state.status === 'todo') {
     const yours = yourStages(user);
     const stages = QUEUE_FLOW.filter(s => s !== 'published');
-    return [...stages.filter(s => yours.includes(s)), ...stages.filter(s => !yours.includes(s))].map(stage => {
-      const list = items.filter(i => i.stage === stage || (stage === 'approved' && i.stage === 'published'));
+    const stuck = items.filter(needsPerson);
+    const first = stuck.length ? [{ key: 'doubt', title: 'Precisa de você', hint: 'O agente ficou em dúvida e não publicou. Abra, veja o motivo, corrija e coloque à venda.', tone: 'warn', mine: prepares, list: stuck }] : [];
+    return [...first, ...[...stages.filter(s => yours.includes(s)), ...stages.filter(s => !yours.includes(s))].map(stage => {
+      const list = items.filter(i => !stuck.includes(i)).filter(i => i.stage === stage || (stage === 'approved' && i.stage === 'published'));
       return { key: stage, title: QUEUE_STAGES[stage].label, hint: QUEUE_STAGES[stage].hint, tone: QUEUE_STAGES[stage].tone, mine: yours.includes(stage) && list.length > 0, list };
-    });
+    })];
   }
   if (state.status === 'done') {
     const fix = items.filter(i => outdated(i, state.channel));
@@ -889,6 +897,8 @@ function nextStep(item, workflow) {
   const agent = ['selected', 'preparing'].includes(item.stage) ? item.agent?.status : null;
   let text = '';
   if (agent === 'pending' || agent === 'running') text = 'O agente de IA está preparando as fotos e o texto. Leva uns 2 minutos. Pode fechar: quem confere recebe um aviso quando ficar pronto.';
+  else if (needsPerson(item) && item.can.editContent) text = 'O agente preparou o anúncio, mas ficou em dúvida e não publicou. Veja os motivos em <strong>Agente de IA</strong>, corrija aqui embaixo, toque em <strong>Salvar texto e fotos</strong> e depois em <strong>Colocar à venda</strong>, no rodapé.';
+  else if (item.auto && agent === 'done' && item.stage === 'preparing') text = 'O agente preparou e conferiu. Vai para a venda sozinho em alguns minutos.';
   else if (agent === 'done' && item.stage === 'preparing' && item.can.editContent) text = 'O agente de IA preparou as fotos e o texto. Confira tudo aqui embaixo e corrija o que precisar (se mudar algo, toque em <strong>Salvar texto e fotos</strong>). Depois toque em <strong>Mandar para aprovação</strong>, no rodapé.';
   else if (item.stage === 'selected' && can('preparing')) text = 'Toque em <strong>Começar a preparar</strong>, no rodapé.';
   else if (item.stage === 'preparing' && item.can.editContent) text = 'Preencha <strong>Texto e fotos do anúncio</strong> aqui embaixo, toque em <strong>Salvar texto e fotos</strong> e depois em <strong>Mandar para aprovação</strong>, no rodapé.';
@@ -1069,7 +1079,8 @@ function agentBox(item) {
   else if (a.status === 'failed') body = notice(`<strong>Não deu certo:</strong> ${esc(a.error || 'erro desconhecido')}`, 'danger');
   else if (a.status === 'done') {
     const sources = (a.sources || []).map(url => { try { return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(new URL(url).hostname.replace(/^www\./, ''))} ${icon('external')}</a></li>`; } catch { return ''; } }).join('');
-    body = `${a.notes ? notice(`<strong>Confira:</strong> ${esc(a.notes)}`, 'warn') : notice('Fotos e texto preenchidos. Confira antes de mandar para aprovação.', 'ok')}
+    const doubts = openDoubts(a);
+    body = `${doubts.length ? notice(`<strong>O que conferir:</strong><ul>${doubts.map(d => `<li>${esc(d)}</li>`).join('')}</ul>`, 'warn') : a.notes ? notice(`<strong>Confira:</strong> ${esc(a.notes)}`, 'warn') : notice(item.auto ? 'Fotos e texto prontos, conferidos duas vezes.' : 'Fotos e texto preenchidos. Confira antes de mandar para aprovação.', 'ok')}
       <dl class="facts">
         <div><dt>Preparado</dt><dd>${dateTime(a.finishedAt)}</dd></div>
         <div><dt>Fotos</dt><dd>${num(a.photosKept || 0)} de ${num(a.photosFound || 0)} achadas</dd></div>

@@ -41,8 +41,8 @@ function problems(item, { price, stock }) {
 // Limite da Agência Shopee (help.shopee.com.br, artigo 198296, lido em 16/12/2026).
 const PARCEL = { kg: 30, side: 120, sum: 200 };
 // Remédio de animal e veneno: a Shopee proíbe ou pede autorização. Só pelo nome, então é aviso, não regra.
-const REGULATED = /vermifug|anti ?-?pulga|carrapat|bernicid|bicheira|antibiotic|injetave|vacina|ivermectin|doramectin|medicament|herbicid|inseticid|formicid|raticid|fungicid|acaricid|cupinicid|glifosat|agrotoxic|veneno/;
-const plain = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const REGULATED = /vermifug|anti ?-?pulga|carrapat|bernicid|bicheira|antibiotic|injetave|vacina|ivermectin|doramectin|medicament|herbicid|inseticid|formicid|raticid|fungicid|acaricid|cupinicid|glifosat|agrotoxic|veneno/;
+export const plain = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const coverOf = item => (item.content?.imageRefs || []).find(ownPhoto);
 
 export function alertsOf(item, covers = new Map()) {

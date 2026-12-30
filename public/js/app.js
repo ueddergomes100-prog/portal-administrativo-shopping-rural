@@ -61,7 +61,7 @@ document.documentElement.classList.toggle('mini', new URLSearchParams(location.s
 const app = {
   config: null,
   user: null,
-  workflow: { split: false }, // "Cada um faz a sua parte" (Ajustes → Equipe); vem do servidor em /auth/me
+  workflow: { split: false, autopilot: false }, // "Cada um faz a sua parte" (Ajustes → Equipe); vem do servidor em /auth/me
   route: { name: 'inicio', id: null },
   data: null,
   viewState: {},       // estado de filtros por tela (sobrevive à troca de tela)
@@ -88,7 +88,7 @@ function ctx() {
     lookup,
     invalidate,
     refreshBadges,
-    setWorkflow(workflow) { app.workflow = { split: workflow?.split === true }; }
+    setWorkflow(workflow) { app.workflow = { split: workflow?.split === true, autopilot: workflow?.autopilot === true }; }
   };
 }
 
@@ -361,7 +361,7 @@ async function applyLive() {
 async function reloadSession() {
   const { user, workflow } = await get('/auth/me');
   app.user = user;
-  app.workflow = { split: workflow?.split === true };
+  app.workflow = { split: workflow?.split === true, autopilot: workflow?.autopilot === true };
   paintNav();
   if (!allowed(BY_ID[app.route.name])) navigate('inicio', { replace: true });
 }
@@ -558,7 +558,7 @@ async function start() {
   try {
     const { user, workflow } = await get('/auth/me');
     app.user = user;
-    app.workflow = { split: workflow?.split === true };
+    app.workflow = { split: workflow?.split === true, autopilot: workflow?.autopilot === true };
   } catch (error) {
     if (error.status === 403) {
       await signOut();

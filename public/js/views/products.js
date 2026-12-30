@@ -294,7 +294,7 @@ async function openSendForm(ctx) {
       ${field('priority', 'Prioridade', { type: 'select', options: PRIORITIES, value: 'Normal' })}
       ${field('campaignId', 'Faz parte de uma campanha?', { type: 'select', options: [['', 'Não'], ...campaigns.filter(c => !['cancelled', 'done'].includes(c.status)).map(c => [c.id, c.name])] })}
       ${field('notes', 'Recado para quem prepara os anúncios', { type: 'textarea', full: true, rows: 2, max: 2000, placeholder: 'Ex.: usar fotos com fundo branco; destacar que é a embalagem nova.' })}
-      <p class="full hint">A pessoa de Vendas na internet prepara fotos e texto e manda para você aprovar. Depois de aprovado, ela coloca à venda.</p>
+      <p class="full hint">${ctx.workflow?.autopilot ? 'O agente de IA prepara as fotos e o texto e já coloca à venda, sem esperar aprovação. Confira os lugares marcados.' : 'A pessoa de Vendas na internet prepara fotos e texto e manda para você aprovar. Depois de aprovado, ela coloca à venda.'}</p>
       <div class="form-error full" aria-live="polite"></div>
     </form>`,
     footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button><button class="btn primary" type="submit" form="sendPickedForm">${icon('send')}<span>Mandar preparar</span></button>`
@@ -315,7 +315,7 @@ async function openSellForm(ctx, productId) {
       ${field('priority', 'Prioridade', { type: 'select', options: PRIORITIES, value: 'Normal' })}
       ${field('campaignId', 'Faz parte de uma campanha?', { type: 'select', options: [['', 'Não'], ...campaigns.filter(c => !['cancelled', 'done'].includes(c.status)).map(c => [c.id, c.name])] })}
       ${field('notes', 'Recado para quem prepara o anúncio', { type: 'textarea', full: true, rows: 2, max: 2000, placeholder: 'Ex.: avisar que vem com brinde; usar a foto da embalagem nova.' })}
-      <p class="full hint">As taxas ficam em <a href="#/canais">Taxas de venda</a>. Depois de mandar, a pessoa das vendas na internet prepara fotos e texto, você aprova e o produto é colocado à venda.</p>
+      <p class="full hint">As taxas ficam em <a href="#/canais">Taxas de venda</a>. ${ctx.workflow?.autopilot ? 'Depois de mandar, o agente de IA prepara as fotos e o texto e já coloca à venda, sem esperar aprovação.' : 'Depois de mandar, a pessoa das vendas na internet prepara fotos e texto, você aprova e o produto é colocado à venda.'}</p>
       <div class="form-error full" aria-live="polite"></div>
     </form>`,
     footer: `<button type="button" class="btn ghost" data-action="close-layer">Cancelar</button><button class="btn primary" type="submit" form="sellForm">${icon('send')}<span>Mandar preparar o anúncio</span></button>`
