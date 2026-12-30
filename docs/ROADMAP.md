@@ -28,8 +28,8 @@ Contrato com o site em `docs/SITE.md`; contas externas em `docs/INTEGRACOES.md`.
 - **Shopee ligada**: pronta no portal (anúncio, preço, estoque e pedidos). Falta: conta de desenvolvedor, ligar a loja e
   conferir com 1 produto de verdade (docs/INTEGRACOES.md). Próximos passos possíveis: promoção automática,
   anúncio com variações, etiqueta pelo portal.
-- **Mercado Livre** é anunciado à mão; o portal guarda preço, taxa, link e marca "preço mudou — atualizar
-  anúncio". **Não automatizar** sem novo pedido da loja.
+- **Mercado Livre**: ligação pronta no portal (30/12/2026). Falta: aprovação do app, chaves na Vercel, ligar a conta e
+  conferir com 1 produto de verdade (docs/INTEGRACOES.md).
 
 ## 4. Indicadores de mídia — evolução
 - Pronto: resumo dos últimos 30 dias por fonte (`server/integrations/analytics.js`).

@@ -130,6 +130,17 @@ export const config = {
     raceWaitMs: 1500
   },
 
+  // Mercado Livre: anúncio, estoque, preço e pedidos. Código e senha são do App criado em
+  // developers.mercadolivre.com.br; a conta é ligada em Ajustes › Conexões. Sem eles, segue à mão.
+  mercadoLivre: {
+    clientId: env('MERCADOLIVRE_CLIENT_ID'),
+    clientSecret: env('MERCADOLIVRE_CLIENT_SECRET'),
+    // Só para os testes.
+    apiUrl: env('MERCADOLIVRE_API_URL', 'https://api.mercadolibre.com').replace(/\/$/, ''),
+    authUrl: env('MERCADOLIVRE_AUTH_URL', 'https://auth.mercadolivre.com.br/authorization'),
+    raceWaitMs: 1500
+  },
+
   // Clube (app de fidelidade): de onde o app chama a API. As duas primeiras são o próprio app no iPhone e no
   // Android; CLUB_ALLOWED_ORIGINS acrescenta o endereço da versão que abre no navegador.
   // CLUB_INVITE: código do link de convite (?convite=…), que cadastra com o clube ainda fechado. Vazio = desligado.

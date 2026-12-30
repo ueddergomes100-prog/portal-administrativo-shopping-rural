@@ -1,27 +1,13 @@
 // Monta o anúncio da Shopee a partir do anúncio do portal: categoria, marca, características
 // obrigatórias, fotos, envio e dados da nota. Quem chama é queue.js, que cuida de permissão, etapa e
 // do registro em listings.shopee. O que a pessoa escolheu fica em item.shopee, para a próxima vez.
-import fs from 'node:fs/promises';
 import { badRequest, clean } from '../http.js';
-import { imageFile } from '../media.js';
-import { looksTruncatedBlob } from '../files.js';
+import { norm, createCache, weightOf, barcodeOf, shortName, missingText, missingBox, photoBytes, squareJpeg, optionOf, readAttributes, fillBlanks } from './market-content.js';
 import { shopCall, uploadImage, linkedShopId } from '../integrations/shopee.js';
 
 const MAX_PHOTOS = 9;
 const NAME_MAX = 120;
-const BLOB_HOST = '.public.blob.vercel-storage.com'; // onde ficam as fotos enviadas ao portal
-const norm = value => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-
-// Listas da Shopee (categorias, marcas…) mudam pouco e são grandes: guardadas na memória.
-const LISTS_MS = 6 * 3600_000;
-const memo = new Map();
-async function cached(key, load, ttl = LISTS_MS) {
-  const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < ttl) return hit.value;
-  const value = await load();
-  memo.set(key, { at: Date.now(), value });
-  return value;
-}
+const cached = createCache(6 * 3600_000); // categorias, marcas… mudam pouco e são grandes
 
 // ---------------------------------------------------------------------------
 // Listas da Shopee
@@ -106,35 +92,6 @@ async function shippingFor(weight, dims) {
 // ---------------------------------------------------------------------------
 // Dados do anúncio
 // ---------------------------------------------------------------------------
-export const weightOf = c => Number(c.weightKg || (c.measureUnit === 'kg' ? c.measureValue : 0)) || 0;
-export function barcodeOf(item) {
-  // Vendendo a embalagem, vale o código dela; nunca o da unidade.
-  const code = String((item.sellAs ? item.sellAs.barcode : item.productSnapshot?.barcode) || '').replace(/\D/g, '');
-  return [8, 12, 13, 14].includes(code.length) ? code : '';
-}
-
-export function shortName(title) {
-  const text = String(title || '').trim();
-  if (text.length <= NAME_MAX) return text;
-  const space = text.lastIndexOf(' ', NAME_MAX);
-  return text.slice(0, space > 60 ? space : NAME_MAX).trim();
-}
-
-// O que falta no anúncio do portal para a Shopee aceitar. O texto e as fotos passam pela aprovação;
-// peso e medidas (missingBox) a pessoa completa na própria tela da Shopee.
-export function missingText(item) {
-  const c = item.content || {};
-  const missing = [];
-  if (!c.title) missing.push('nome do produto');
-  if (!c.description) missing.push('descrição');
-  if (!c.imageRefs?.length) missing.push('pelo menos uma foto');
-  return missing;
-}
-export function missingBox(item) {
-  const c = item.content || {};
-  return [weightOf(c) ? '' : 'peso', c.heightCm && c.widthCm && c.lengthCm ? '' : 'medidas da embalagem (altura, largura e comprimento)'].filter(Boolean);
-}
-
 // Nome escolhido antes vale enquanto o título do portal não mudar.
 const nameFor = item => (item.shopee?.name && item.shopee.nameFrom === item.content?.title ? item.shopee.name : shortName(item.content?.title || item.productSnapshot?.name));
 
@@ -172,22 +129,6 @@ export async function listingForm(item, { categoryId } = {}) {
   return { missing: missingText(item), box, name, nameMax: NAME_MAX, category, suggested, brand, brandNames, attributes, tax: item.shopee?.tax || {} };
 }
 
-const optionOf = (attribute, value) => attribute?.options.find(o => String(o.id) === value || norm(o.name) === norm(value));
-
-function readAttributes(list, raw = {}) {
-  const missing = [];
-  const chosen = [];
-  for (const attribute of list) {
-    const given = raw?.[attribute.id] || {};
-    const values = [].concat(given.values ?? []).map(v => clean.text(v, { max: 200 })).filter(Boolean);
-    if (!values.length) { missing.push(attribute.name); continue; }
-    if (attribute.options.length && !attribute.custom && values.some(v => !optionOf(attribute, v))) throw badRequest(`Escolha uma opção da lista em “${attribute.name}”.`);
-    chosen.push({ id: attribute.id, name: attribute.name, values, unit: attribute.units.includes(given.unit) ? given.unit : attribute.units[0] || '' });
-  }
-  if (missing.length) throw badRequest(`Nesta categoria a Shopee também pede: ${missing.join(', ')}. Abra o anúncio e toque em “Colocar à venda na Shopee”.`);
-  return chosen;
-}
-
 const attributePayload = (chosen, list) => chosen.map(a => ({
   attribute_id: a.id,
   attribute_value_list: a.values.map(v => {
@@ -215,7 +156,8 @@ function readTax(raw) {
 }
 
 // Escolhas da pessoa (ou, com `auto`, as sugestões) conferidas contra as listas da Shopee.
-export async function readChoices(item, input = {}) {
+// `pick`: a IA escolhe as características que ficaram em branco (só no automático).
+export async function readChoices(item, input = {}, { pick } = {}) {
   const text = missingText(item);
   if (text.length) throw badRequest(`Para vender na Shopee falta preencher em “Texto e fotos do anúncio”: ${text.join(', ')}.`);
   const box = missingBox(item);
@@ -224,6 +166,7 @@ export async function readChoices(item, input = {}) {
   if (input.auto === true) {
     const form = await listingForm(item);
     if (!form.category) throw badRequest('A Shopee não sugeriu uma categoria. Abra o anúncio e escolha a categoria.');
+    await fillBlanks(item, form.attributes, pick);
     given = { name: form.name, categoryId: form.category.id, brand: form.brand, tax: form.tax, attributes: Object.fromEntries(form.attributes.map(a => [a.id, a])) };
   }
   const name = clean.text(given.name, { required: true, max: NAME_MAX, label: 'Nome na Shopee' });
@@ -235,38 +178,13 @@ export async function readChoices(item, input = {}) {
   if (!brand) throw badRequest(`A marca “${brandName}” não está na lista da Shopee para esta categoria. Escolha da lista ou deixe em branco (vai como “sem marca”).`);
   return {
     name, nameFrom: item.content.title, categoryId: category.id, categoryPath: category.path,
-    brand: { id: brand.id, name: brand.name }, attributes: readAttributes(attributeList, given.attributes), tax: readTax(given.tax)
+    brand: { id: brand.id, name: brand.name }, attributes: readAttributes(attributeList, given.attributes, 'shopee'), tax: readTax(given.tax)
   };
 }
 
 // ---------------------------------------------------------------------------
 // Fotos
 // ---------------------------------------------------------------------------
-// Foto guardada no portal (e com o endereço inteiro): é a única que dá para mandar à Shopee.
-export function ownPhoto(ref) {
-  if (!/^https:\/\//.test(ref)) return !!imageFile(ref);
-  return new URL(ref).hostname.endsWith(BLOB_HOST) && !looksTruncatedBlob(ref);
-}
-
-export async function photoBytes(ref) {
-  if (/^https:\/\//.test(ref)) {
-    // Só as fotos do próprio portal: o servidor não busca endereços de fora.
-    if (!new URL(ref).hostname.endsWith(BLOB_HOST)) throw badRequest('Uma das fotos não está guardada no portal. Envie a foto de novo.');
-    const response = await fetch(ref, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
-    if (!response?.ok) throw badRequest('Não consegui abrir uma das fotos do anúncio. Confira as fotos.');
-    return Buffer.from(await response.arrayBuffer());
-  }
-  const file = imageFile(ref);
-  if (!file) throw badRequest('Não achei uma das fotos do anúncio no servidor.');
-  return fs.readFile(file.full);
-}
-
-// A Shopee só aceita JPG e PNG, e mostra tudo quadrado: foto inteira num quadrado branco, em JPG.
-export async function squareJpeg(bytes) {
-  const { default: sharp } = await import('sharp');
-  return sharp(bytes).rotate().resize(1200, 1200, { fit: 'contain', background: '#ffffff' }).flatten({ background: '#ffffff' }).jpeg({ quality: 88 }).toBuffer();
-}
-
 const uploadPhotos = refs => Promise.all((refs || []).slice(0, MAX_PHOTOS).map(async ref => uploadImage(await squareJpeg(await photoBytes(ref)))));
 
 // ---------------------------------------------------------------------------

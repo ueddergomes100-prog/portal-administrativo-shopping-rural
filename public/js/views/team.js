@@ -14,9 +14,8 @@ function autopilotPanel(owner, on, pending = 0) {
         <input type="hidden" id="autoPending" value="${pending}">`
       : `<p><strong>${on ? 'O agente publica sozinho' : 'Os anúncios esperam aprovação'}</strong> <span class="muted">(só o dono muda)</span></p>`}
     <p class="hint"><strong>Marcada:</strong> quem pode aprovar escolhe o produto, o preço e onde vender; o agente faz as fotos e o texto, confere
-      tudo de novo e já coloca à venda no site e, com a loja ligada, na Shopee. Se ficar em dúvida, não publica: o anúncio aparece
-      em <strong>Precisa de você</strong>, com o motivo.<br><strong>Desmarcada:</strong> o agente só prepara, e cada anúncio espera aprovação.
-      <br>O Mercado Livre continua sendo anunciado à mão.</p>
+      tudo de novo e já coloca à venda no site e, com a loja ligada em Conexões, na Shopee e no Mercado Livre. Se ficar em dúvida, não publica: o anúncio aparece
+      em <strong>Precisa de você</strong>, com o motivo.<br><strong>Desmarcada:</strong> o agente só prepara, e cada anúncio espera aprovação.</p>
   </section>`;
 }
 

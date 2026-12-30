@@ -19,7 +19,7 @@ globalThis.fetch = async url => (String(url).endsWith('.png')
 const { getStore, C } = await import('../server/store/index.js');
 const agent = await import('../server/services/listing-agent.js');
 const { updateWorkflow } = await import('../server/services/settings.js');
-const { selectProduct, getQueueItem, transitionQueue, updateContent, requestAgent, waitsForShopee, includePending, pendingForAuto } = await import('../server/services/queue.js');
+const { selectProduct, getQueueItem, transitionQueue, updateContent, requestAgent, waitsForMarket, includePending, pendingForAuto } = await import('../server/services/queue.js');
 
 const owner = { id: 'dono', name: 'Fellipe', role: 'owner', active: true };
 const site = { id: 'vendas', name: 'Uedder', role: 'site', active: true };
@@ -128,9 +128,9 @@ test('Shopee sem ligação: vai ao site e espera; o que já saiu em planilha nun
   const item = await sell(owner, { channels: ['site', 'shopee'] });
   assert.equal(item.stage, 'approved');
   assert.equal(item.listings.site.status, 'done');
-  assert.equal(waitsForShopee(item), true);
-  assert.equal(waitsForShopee({ ...item, listings: { shopee: { status: 'idle', sheetAt: '2026-12-16' } } }), false);
-  assert.equal(waitsForShopee({ ...item, autoPublish: null }), false);
+  assert.equal(waitsForMarket(item, 'shopee'), true);
+  assert.equal(waitsForMarket({ ...item, listings: { shopee: { status: 'idle', sheetAt: '2026-12-16' } } }, 'shopee'), false);
+  assert.equal(waitsForMarket({ ...item, autoPublish: null }, 'shopee'), false);
 });
 
 test('ligar com pendentes: entram junto, menos o devolvido; medida estimada antes não passa por conferida', async () => {

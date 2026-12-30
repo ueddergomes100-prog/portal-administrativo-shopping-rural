@@ -27,7 +27,8 @@ const shopee = await import('../server/integrations/shopee.js');
 const { startLink, finishLink, unlink } = await import('../server/services/shopee-link.js');
 const { pushPending, touchShopeeProducts, reconcile, entryOf } = await import('../server/services/shopee-sync.js');
 const { syncOrders } = await import('../server/services/shopee-orders.js');
-const { squareJpeg, parseItemRef } = await import('../server/services/shopee-listing.js');
+const { parseItemRef } = await import('../server/services/shopee-listing.js');
+const { squareJpeg } = await import('../server/services/market-content.js');
 const { listIntegrations } = await import('../server/services/integrations.js');
 const { listOrders } = await import('../server/services/orders.js');
 const { moveOrder } = await import('../server/services/store.js');
@@ -66,7 +67,7 @@ test('sem a loja ligada, nada muda: continua à mão', async () => {
   for (const u of [owner, site]) { await store.set(C.users, u.id, u); await savePushToken(u, { token: `t-${u.id}`, device: 'Android' }); }
   const id = await approved('solto');
   assert.equal((await shopeeItem(id)).can.shopee, false);
-  await assert.rejects(queue.publishToShopee(site, id, { auto: true }), /ainda não está ligada/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { auto: true }), /ainda não está ligada/);
   const saved = await queue.recordListing(site, id, 'shopee', { url: 'https://shopee.com.br/racao-i.778899.123456' });
   assert.equal(saved.listings.shopee.auto, undefined);
   assert.equal((await listIntegrations()).find(i => i.id === 'shopee').status, 'awaiting_auth');
@@ -93,7 +94,7 @@ test('ligar a loja: só quem pode, só com o pedido certo, e a chave nunca apare
 let first;
 test('tela de conferência: categoria, marca e sabor já vêm preenchidos', async () => {
   first = await approved('a');
-  const form = await queue.shopeeForm(site, first);
+  const form = await queue.marketForm(site, 'shopee', first);
   assert.equal(form.category.path, 'Animais Domésticos › Comida para Animais › Ração para Cachorros');
   assert.equal(form.brand, 'Quatree', 'marca da segunda página da lista');
   assert.deepEqual(form.attributes.map(a => [a.name, a.values]), [['Sabor', ['1']]], 'só o que a Shopee obriga');
@@ -102,7 +103,7 @@ test('tela de conferência: categoria, marca e sabor já vêm preenchidos', asyn
 });
 
 test('colocar à venda: cria o anúncio completo, com as fotos em JPG quadrado', async () => {
-  const saved = await queue.publishToShopee(site, first, { auto: true });
+  const saved = await queue.publishToMarket(site, 'shopee', first, { auto: true });
   const sent = remote(saved);
   assert.equal(saved.stage, 'published');
   assert.equal(saved.listings.shopee.url, `https://shopee.com.br/product/${SHOP_ID}/${sent.item_id}`);
@@ -114,7 +115,7 @@ test('colocar à venda: cria o anúncio completo, com as fotos em JPG quadrado',
   assert.equal(sent.image.image_id_list.length, 2);
   const meta = await sharp(await squareJpeg(photo)).metadata();
   assert.deepEqual([meta.format, meta.width, meta.height], ['jpeg', 1200, 1200]);
-  await assert.rejects(queue.publishToShopee(site, first, { auto: true }), /já está à venda/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', first, { auto: true }), /já está à venda/);
   assert.equal(fake.count('/api/v2/product/add_item'), 1);
 });
 
@@ -160,7 +161,7 @@ test('tirar da Shopee pausa lá; colocar de novo reaproveita o mesmo anúncio', 
   assert.equal(removed.warning, undefined);
   assert.equal(removed.listings.shopee.status, 'idle');
   assert.equal(remote(before).item_status, 'UNLIST');
-  const again = await queue.publishToShopee(site, first, { auto: true });
+  const again = await queue.publishToMarket(site, 'shopee', first, { auto: true });
   assert.equal(again.listings.shopee.externalId, before.listings.shopee.externalId);
   assert.equal(remote(again).item_status, 'NORMAL');
   assert.equal(fake.count('/api/v2/product/add_item'), 1);
@@ -168,7 +169,7 @@ test('tirar da Shopee pausa lá; colocar de novo reaproveita o mesmo anúncio', 
 
 test('guardar o produto no portal pausa na Shopee também', async () => {
   const id = await approved('pausa');
-  const live = await queue.publishToShopee(site, id, { auto: true });
+  const live = await queue.publishToMarket(site, 'shopee', id, { auto: true });
   await queue.transitionQueue(owner, id, { to: 'archived', note: 'Saiu de linha' });
   await pushPending();
   assert.equal(remote(live).item_status, 'UNLIST');
@@ -178,23 +179,23 @@ test('guardar o produto no portal pausa na Shopee também', async () => {
 test('dados faltando e escolhas erradas: explica, sem mandar nada', async () => {
   const id = await approved('falta', { extra: { heightCm: null, specs: [] } });
   const before = fake.count('/api/v2/product/add_item');
-  await assert.rejects(queue.publishToShopee(site, id, { auto: true }), /medidas da embalagem/);
-  assert.equal((await queue.shopeeForm(site, id)).box.heightCm, null);
-  await assert.rejects(queue.publishToShopee(site, id, { box: { weightKg: 15, heightCm: -1, widthCm: 40, lengthCm: 60 } }), /Altura/);
-  await assert.rejects(queue.publishToShopee(site, id, { box: { weightKg: '15', heightCm: '10', widthCm: '40', lengthCm: '60' } }), /Nome na Shopee/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { auto: true }), /medidas da embalagem/);
+  assert.equal((await queue.marketForm(site, 'shopee', id)).box.heightCm, null);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { box: { weightKg: 15, heightCm: -1, widthCm: 40, lengthCm: 60 } }), /Altura/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { box: { weightKg: '15', heightCm: '10', widthCm: '40', lengthCm: '60' } }), /Nome na Shopee/);
   const { content: c } = await shopeeItem(id);
   assert.deepEqual([c.heightCm, c.weightKg ?? null, c.title], [10, null, content.title], 'medidas guardadas, o resto igual');
-  await assert.rejects(queue.publishToShopee(site, id, { auto: true }), /também pede: Sabor/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { auto: true }), /também pede: Sabor/);
   const good = { name: 'Ração', categoryId: 100, brand: '', attributes: { 500: { values: ['2'] } } };
-  await assert.rejects(queue.publishToShopee(site, id, { ...good, brand: 'Inventada' }), /não está na lista/);
-  await assert.rejects(queue.publishToShopee(site, id, { ...good, attributes: { 500: { values: ['Peixe'] } } }), /opção da lista/);
-  await assert.rejects(queue.publishToShopee(site, id, { ...good, categoryId: 10 }), /Escolha a categoria/);
-  await assert.rejects(queue.publishToShopee(site, id, { ...good, tax: { ncm: '123' } }), /NCM/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { ...good, brand: 'Inventada' }), /não está na lista/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { ...good, attributes: { 500: { values: ['Peixe'] } } }), /opção da lista/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { ...good, categoryId: 10 }), /Escolha a categoria/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { ...good, tax: { ncm: '123' } }), /NCM/);
   assert.equal(fake.count('/api/v2/product/add_item'), before);
-  const saved = await queue.publishToShopee(site, id, { ...good, tax: { ncm: '2309.10.00', same_state_cfop: '5102', origin: '0' } });
+  const saved = await queue.publishToMarket(site, 'shopee', id, { ...good, tax: { ncm: '2309.10.00', same_state_cfop: '5102', origin: '0' } });
   assert.deepEqual(remote(saved).tax_info, { ncm: '23091000', same_state_cfop: '5102', origin: '0' });
   assert.equal(remote(saved).brand.original_brand_name, 'NoBrand');
-  const next = await queue.shopeeForm(site, await approved('seguinte'));
+  const next = await queue.marketForm(site, 'shopee', await approved('seguinte'));
   assert.deepEqual(next.tax, { same_state_cfop: '5102', origin: '0' }, 'CFOP lembrado; NCM é de cada produto');
 });
 
@@ -206,18 +207,18 @@ test('publicar sozinho: mandado vender e aprovado vai para a Shopee sem ninguém
   const before = count();
   const good = await approved('sozinho');
   await store.update(C.queue, good, { autoPublish });
-  assert.equal((await queue.publishAutoOnShopee(good)).stage, 'published');
+  assert.equal((await queue.publishAutoOnMarkets(good)).stage, 'published');
   assert.equal(count(), before + 1);
-  assert.equal(await queue.publishAutoOnShopee(good), null, 'segunda rodada não repete');
+  assert.equal(await queue.publishAutoOnMarkets(good), null, 'segunda rodada não repete');
   // Sem estoque, já baixado na planilha ou não mandado pelo dono: não cria nada.
   const empty = await approved('sozinho-vazio', { stock: 0 });
   await store.update(C.queue, empty, { autoPublish });
-  assert.match((await queue.publishAutoOnShopee(empty)).listings.shopee.contentError, /Sem estoque/);
-  assert.equal(await queue.publishAutoOnShopee(empty), null, 'espera alguém ver o motivo');
+  assert.match((await queue.publishAutoOnMarkets(empty)).listings.shopee.contentError, /Sem estoque/);
+  assert.equal(await queue.publishAutoOnMarkets(empty), null, 'espera alguém ver o motivo');
   const sheet = await approved('sozinho-planilha');
   await store.update(C.queue, sheet, { autoPublish, listings: { shopee: { status: 'idle', sheetAt: '2026-12-16' } } });
-  assert.equal(await queue.publishAutoOnShopee(sheet), null);
-  assert.equal(await queue.publishAutoOnShopee(await approved('sozinho-sem-dono')), null);
+  assert.equal(await queue.publishAutoOnMarkets(sheet), null);
+  assert.equal(await queue.publishAutoOnMarkets(await approved('sozinho-sem-dono')), null);
   assert.equal(count(), before + 1);
   await updateWorkflow(owner, { autopilot: false });
 });
@@ -225,7 +226,7 @@ test('publicar sozinho: mandado vender e aprovado vai para a Shopee sem ninguém
 test('dois toques no botão criam um anúncio só', async () => {
   const id = await approved('duplo');
   const before = fake.count('/api/v2/product/add_item');
-  const results = await Promise.allSettled([queue.publishToShopee(site, id, { auto: true }), queue.publishToShopee(site, id, { auto: true })]);
+  const results = await Promise.allSettled([queue.publishToMarket(site, 'shopee', id, { auto: true }), queue.publishToMarket(site, 'shopee', id, { auto: true })]);
   assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
   assert.equal(fake.count('/api/v2/product/add_item'), before + 1);
 });
@@ -233,10 +234,10 @@ test('dois toques no botão criam um anúncio só', async () => {
 test('a Shopee não respondeu na criação: manda olhar no painel antes de repetir', async () => {
   const id = await approved('incerto');
   fake.state.fail['/api/v2/product/add_item'] = () => 'hang';
-  await assert.rejects(queue.publishToShopee(site, id, { auto: true }), /pode ter sido criado/);
+  await assert.rejects(queue.publishToMarket(site, 'shopee', id, { auto: true }), /pode ter sido criado/);
   delete fake.state.fail['/api/v2/product/add_item'];
   assert.notEqual((await shopeeItem(id)).listings.shopee?.status, 'done');
-  await queue.publishToShopee(site, id, { auto: true }); // conferiu lá: pode mandar de novo
+  await queue.publishToMarket(site, 'shopee', id, { auto: true }); // conferiu lá: pode mandar de novo
 });
 
 test('anúncio feito à mão: com o link, o portal passa a cuidar; com variações, continua à mão', async () => {
@@ -281,12 +282,12 @@ test('pedidos: entram na tela Pedidos, seguem a Shopee e avisam só os novos', a
   outbox = [];
   assert.deepEqual(await syncOrders(), { received: 2 });
   assert.equal(outbox.length, 0, 'na primeira vez não avisa');
-  const { orders, shopee: linked } = await listOrders(owner);
+  const { orders, markets: linked } = await listOrders(owner);
   const order = orders.find(o => o.number === 'SN1');
-  assert.equal(linked, true);
+  assert.deepEqual(linked, ['shopee']);
   assert.deepEqual([order.status, order.totals.total, order.transitions, order.customer], ['pago', 129.9, [], { name: 'maria.rural' }]);
   assert.ok(!JSON.stringify(order).includes('Rua'), 'não guarda o endereço');
-  await assert.rejects(moveOrder(owner, 'shopee-SN1', { to: 'separando' }), /painel da Shopee/);
+  await assert.rejects(moveOrder(owner, 'shopee-SN1', { to: 'separando' }), /painel de lá/);
 
   fake.state.orders.set('SN2', fakeOrder('SN2', 'READY_TO_SHIP', { at: now }));
   fake.state.orders.set('SN1', fakeOrder('SN1', 'IN_CANCEL', { at: now }));

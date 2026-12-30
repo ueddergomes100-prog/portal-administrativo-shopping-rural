@@ -64,8 +64,8 @@ o número do Início deixou de ser conferido a cada 2 min (agora 10 min, como re
   **Agenda** junto com promoções e prazos de arte. Campanha também pode pedir arte junto.
 - **Vendas na internet** (papel `site`): prepara fotos, texto e título para o Google dos produtos
   escolhidos, manda para aprovação e coloca à venda depois de aprovado: **Colocar à venda no site**
-  põe o produto no catálogo do site próprio; **Colocar à venda na Shopee** cria o anúncio lá (com a loja
-  ligada em Conexões); no Mercado Livre (e na Shopee sem a ligação) anuncia à mão no painel e
+  põe o produto no catálogo do site próprio; **Colocar à venda na Shopee / no Mercado Livre** cria o
+  anúncio lá (com a conta ligada em Conexões); sem a ligação, anuncia à mão no painel e
   marca **Já anunciei** com o link no portal.
   Numa loja pequena o **dono ou o gerente** fazem tudo isso também (`isPreparer`/`preparersFor` em
   `domain.js`); sem ninguém na função "Vendas na internet", as tarefas de preparar aparecem no Início do dono.
@@ -199,10 +199,13 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
   deixa em Preparando para Vendas na internet conferir (detalhes em docs/INTEGRACOES.md). Uma segunda conferência
   aponta as dúvidas (`agent.doubts`). **Publicar sozinho** (Ajustes → Equipe, só o dono liga; `settings/workflow.autopilot`,
   desligado por padrão): o que quem pode aprovar manda vender leva `autoPublish` e, sem dúvida nenhuma, vai ao site e
-  à Shopee ligada sem aprovação; com dúvida, para em “Precisa de você”. Devolver, pausar ou guardar tira a marca.
+  aos marketplaces ligados sem aprovação; com dúvida, para em “Precisa de você”. Devolver, pausar ou guardar tira a marca.
   "Colocar à venda no site" entra no catálogo (preço novo vale na hora; "Tirar do site" remove);
-  Mercado Livre com link marcado à mão; preço alterado marca "atualizar anúncio". "À venda" quando todos
+  marketplace sem a conta ligada fica com link marcado à mão, e preço alterado marca "atualizar anúncio". "À venda" quando todos
   os canais concluírem.
+- **Marketplaces**: `MARKETS` (nomes, em `domain.js`) e `MARKET_SERVICES` (`server/services/markets.js`) são a única lista;
+  fila, agente e telas tratam todos igual. Partes comuns: `market-content.js` (fotos, nome curto, características) e
+  `market-sync.js` (preço e estoque). **Mercado Livre** (autorizado em 30/12/2026): `mercadolivre*.js`.
 - **Shopee** (autorizada pela loja em 14/12/2026; `server/integrations/shopee.js` = assinatura, tokens e chamadas;
   `server/services/shopee-link|listing|sync|orders.js`): com a loja ligada, `listings.shopee.auto: true` = o portal
   cuida de preço, estoque e pausa; sem `auto` = feito à mão. O canal continua com `integration: null`. Escolhas do
@@ -272,8 +275,8 @@ docs/                         arquitetura, API, dados, design, deploy, roteiro
 ## O que falta — ver `docs/ROADMAP.md` e `docs/INTEGRACOES.md`
 
 Ligar o site próprio (catálogo + pedidos + gateway, ver `docs/SITE.md`); conectar as contas reais
-(Google, Meta) e validar; definir a baixa de estoque; criar a conta de desenvolvedor e ligar a Shopee (passo a passo em
-`docs/INTEGRACOES.md`). **Não** automatizar anúncios no Mercado Livre: decisão da loja.
+(Google, Meta) e validar; definir a baixa de estoque; criar a conta de desenvolvedor e ligar a Shopee; esperar a
+aprovação do app e ligar o Mercado Livre (passo a passo em `docs/INTEGRACOES.md`).
 
 ## Antes de entregar uma mudança
 

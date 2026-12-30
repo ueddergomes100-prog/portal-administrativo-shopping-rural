@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { getWorkflow } from './settings.js';
 import { linkedShopId } from '../integrations/shopee.js';
 import { buildSheet, MAX_ROWS } from '../integrations/shopee-sheet.js';
-import { missingText, missingBox, shortName, weightOf, barcodeOf, ownPhoto, photoBytes, squareJpeg } from './shopee-listing.js';
+import { missingText, missingBox, shortName, weightOf, barcodeOf, ownPhoto, photoBytes, squareJpeg, validGtin, REGULATED, plain } from './market-content.js';
 import { wantedFor } from './shopee-sync.js';
 import { requirePreparer, loadForListing, saveBox, settleStage } from './queue.js';
 import { invalidateProductCache } from './products.js';
@@ -40,9 +40,6 @@ function problems(item, { price, stock }) {
 // Não impede de baixar, mas a Shopee pode recusar ou cobrar a mais: a tela avisa e deixa desmarcado.
 // Limite da Agência Shopee (help.shopee.com.br, artigo 198296, lido em 16/12/2026).
 const PARCEL = { kg: 30, side: 120, sum: 200 };
-// Remédio de animal e veneno: a Shopee proíbe ou pede autorização. Só pelo nome, então é aviso, não regra.
-export const REGULATED = /vermifug|anti ?-?pulga|carrapat|bernicid|bicheira|antibiotic|injetave|vacina|ivermectin|doramectin|medicament|herbicid|inseticid|formicid|raticid|fungicid|acaricid|cupinicid|glifosat|agrotoxic|veneno/;
-export const plain = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const coverOf = item => (item.content?.imageRefs || []).find(ownPhoto);
 
 export function alertsOf(item, covers = new Map()) {
@@ -99,16 +96,6 @@ export async function sheetScreen(user) {
       };
     }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
   };
-}
-
-// Código de barras só quando é de verdade: a Shopee recusa a linha com número errado, e os que começam
-// com 2 são etiquetas internas da loja.
-export function validGtin(code) {
-  if (!code || (code.length === 13 && code[0] === '2')) return '';
-  const digits = [...code].map(Number);
-  const check = digits.pop();
-  const sum = digits.reverse().reduce((total, n, i) => total + n * (i % 2 ? 1 : 3), 0);
-  return (10 - (sum % 10)) % 10 === check ? code : '';
 }
 
 // A foto sai em JPG por um endereço público do portal (a Shopee não aceita WebP e busca pelo link).

@@ -8,7 +8,7 @@ Depois de preencher, reinicie o portal e confira em **Ajustes → Conexões** (s
 | UniPlus | `server/integrations/uniplus.js` | Pronto (lê `/api/erp/products`, incluindo embalagens) | Sincronizar agora em Produtos |
 | Site próprio | `server/services/store.js` | Pronto e testado (catálogo, fotos, pedidos) | `docs/SITE.md` |
 | Shopee | `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY` (`SHOPEE_SANDBOX` para testar) | Pronta no portal; falta a conta de desenvolvedor e ligar a loja | Conexões → Ligar a loja |
-| Mercado Livre | — | **Manual por decisão da loja**: anuncia no painel e registra o link | Ficha do anúncio → Já anunciei |
+| Mercado Livre | `MERCADOLIVRE_CLIENT_ID`, `MERCADOLIVRE_CLIENT_SECRET` | Pronta no portal; app em análise desde 30/12/2026 (até 3 dias úteis). Até ligar, à mão | Conexões → Ligar a loja |
 | Google Analytics 4 | `server/integrations/analytics.js` | Pronto, testado com respostas simuladas | Resultados → Buscar dados agora |
 | Google Ads | idem | Pronto, testado com respostas simuladas | idem |
 | Meta Ads | idem | Pronto, testado com respostas simuladas | idem |
@@ -102,8 +102,38 @@ Para ver as telas sem conta: `node tests/helpers/fake-shopee.js` e o portal em m
 `SHOPEE_AUTH_URL`, `SHOPEE_PARTNER_ID` e `SHOPEE_PARTNER_KEY` desse arquivo.
 
 ## Mercado Livre
-- Sem integração por decisão da loja. O dono define preço por canal (com taxa e líquido) e o
-  responsável anuncia no painel do Mercado Livre e registra o link na ficha do produto.
+Autorizado pela loja em 30/12/2026. Sem a conta ligada continua à mão (anuncia no painel e registra o link).
+
+### Ligar (uma vez)
+1. App no https://developers.mercadolivre.com.br com a conta da loja: "SR Portal de Anuncios 2026", Authorization Code +
+   Refresh Token + PKCE, retorno `https://portal-shopping-rural.vercel.app/conexao-mercado-livre`. Nome com a marca da
+   loja é recusado. A análise leva até 3 dias úteis.
+2. Vercel: `MERCADOLIVRE_CLIENT_ID` e `MERCADOLIVRE_CLIENT_SECRET`; publicar.
+3. Portal: Ajustes → Conexões → **Ligar a loja**, com a conta principal (a de colaborador não autoriza). O acesso dura
+   6 h e o portal renova sozinho; a renovação vence depois de 6 meses sem uso.
+
+### Como funciona
+- Mesmo caminho da Shopee: ficha, Marcar vários, Publicar sozinho, preço e estoque na hora, Pedidos.
+- **Tipo de anúncio**: Clássico (comissão menor) por padrão; o último escolhido vale para os próximos.
+- **Características obrigatórias**: vêm do que já está no anúncio. No automático, a IA completa só com o que o anúncio diz
+  (`pickOptions`); o que faltar fica com o motivo no cartão. Medida fora da lista fica em branco.
+- **Sem código de barras**: vai com "Outro motivo" (`EMPTY_GTIN_REASON`). Com ele, o anúncio aparece melhor.
+- **Sem repetir**: antes de criar, procura anúncio da loja com o mesmo SKU. Se achar, pede para usar o número dele.
+- **Título**: contas com a etiqueta `user_product_seller` mandam `family_name`, e o Mercado Livre monta o título.
+- **Sem estoque**: ele pausa e volta sozinho. "Tirar" pausa. Encerrado não volta: o portal cria outro.
+- 1x por dia confere se algum anúncio foi parado por lá (`statusError` no cartão).
+- **Frete grátis** pode ser obrigatório acima de um preço, e a loja paga uma parte: o "Você recebe" do portal não
+  desconta isso.
+- **Pedidos**: a busca não traz os cancelados, por isso os que estão em andamento são conferidos um a um
+  (`integrations/mercadolivre.openOrders`). Só apelido, cidade e estado do comprador são guardados.
+- Tokens cifrados em `secrets/mercadolivre`. Trocar a Client Secret obriga a ligar de novo.
+
+### Ainda não conferido com a conta de verdade
+Feito pela documentação oficial e testado com um Mercado Livre de mentira. Antes de mandar muitos: ligar, colocar 1
+produto, conferir no painel, mudar preço e estoque e tirar. Para ver as telas sem conta:
+`node tests/helpers/fake-mercadolivre.js` e o portal em modo demo com `MERCADOLIVRE_API_URL`, `MERCADOLIVRE_AUTH_URL`,
+`MERCADOLIVRE_CLIENT_ID` e `MERCADOLIVRE_CLIENT_SECRET` desse arquivo.
+
 - Taxas: ajuste em **Canais e taxas** (comissão, tarifa fixa e "tarifa só abaixo de").
 
 ## Google Analytics 4
@@ -155,9 +185,9 @@ Para ver as telas sem conta: `node tests/helpers/fake-shopee.js` e o portal em m
      ficam em `agent.doubts`.
 - **Publicar sozinho** (Ajustes → Equipe, só o dono; desligado por padrão): vale para o que for mandado vender por quem pode
   aprovar e, na hora em que o dono liga, para o que já estava pendente (`includePending`; menos o que ele devolveu para
-  corrigir). O pendente que ainda não foi para aprovação passa de novo pelo agente, para ter a segunda conferência. Sem dúvida: aprova em nome dessa pessoa, entra no site e, com a loja ligada, na Shopee.
+  corrigir). O pendente que ainda não foi para aprovação passa de novo pelo agente, para ter a segunda conferência. Sem dúvida: aprova em nome dessa pessoa, entra no site e, com a conta ligada, na Shopee e no Mercado Livre.
   Com dúvida (inclusive medida estimada, remédio ou veneno em marketplace): grupo "Precisa de você"; quem corrige toca em
-  "Colocar à venda". Nunca repete na Shopee o que já saiu numa planilha. A recusa dela fica no cartão.
+  "Colocar à venda". Nunca repete na Shopee o que já saiu numa planilha. A recusa fica no cartão.
 - A fila anda sem ninguém no portal: a batida do conector (`agentTick`, no máximo 1 leitura a cada 2 min) retoma o que sobrou.
 - Código de barras da unidade: o portal já aceita `codigo_barras` (ou `ean`) por produto, mas a API local da loja e o
   conector instalado lá ainda precisam mandar. Sem ele, a pesquisa vai pelo nome.
@@ -165,8 +195,8 @@ Para ver as telas sem conta: `node tests/helpers/fake-shopee.js` e o portal em m
   total do mês no cartão da tela **Conexões**. Erro de chave ou de crédito aparece lá também.
 - O que não couber nos 300 s de uma chamada continua quando alguém abre **Anúncios**, na próxima escolha
   ou no Cron diário. Na ficha: "Preparar com IA", "Tentar de novo" e "Pesquisar de novo".
-- Aprovar um anúncio já o coloca à venda no site (se os dados do site estiverem completos). Na Shopee,
-  com a loja ligada, é um toque em "Colocar à venda na Shopee"; o Mercado Livre continua à mão.
+- Aprovar um anúncio já o coloca à venda no site (se os dados do site estiverem completos). Na Shopee
+  e no Mercado Livre, com a conta ligada, é um toque em "Colocar à venda".
 
 ## Atualização automática dos indicadores
 - No servidor da loja: a cada `METRICS_SYNC_HOURS` (padrão 6). `0` desliga.

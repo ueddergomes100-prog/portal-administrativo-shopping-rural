@@ -18,7 +18,7 @@ import { campaignForSite } from './site-campaign.js';
 import { receiveLead } from './leads-inbound.js';
 import {
   todayInSaoPaulo, ORDER_STATUS, ORDER_TRANSITIONS, PAYMENT_STATUS, PAYMENT_METHODS,
-  findTransition, roleMatches, availableTransitions, isDeliveryMethod
+  findTransition, roleMatches, availableTransitions, isDeliveryMethod, MARKETS
 } from '../../public/shared/domain.js';
 
 const SYSTEM = { id: 'site', name: 'Site próprio', role: 'system' };
@@ -183,7 +183,8 @@ export async function moveOrder(user, id, { to, trackingCode, note }) {
   const store = getStore();
   const order = await store.get(C.orders, id);
   if (!order) throw notFound('Pedido não encontrado.');
-  if (order.channel === 'shopee') throw badRequest('O andamento dos pedidos da Shopee é feito no painel da Shopee. Aqui ele se atualiza sozinho.');
+  const market = MARKETS[order.channel];
+  if (market) throw badRequest(`O andamento dos pedidos ${market.of} é feito no painel de lá. Aqui ele se atualiza sozinho.`);
   const transition = findTransition(ORDER_TRANSITIONS, order.status, to);
   if (!transition) throw badRequest(`Não dá para passar de "${ORDER_STATUS[order.status]?.label}" para "${ORDER_STATUS[to]?.label || to}". Atualize a página e tente de novo.`);
   if (!roleMatches(user, transition.who)) throw forbidden();
@@ -206,7 +207,7 @@ export async function moveOrder(user, id, { to, trackingCode, note }) {
 }
 
 export function orderTransitions(order, user) {
-  if (order.channel === 'shopee') return []; // etiqueta, nota e envio são feitos no painel da Shopee
+  if (MARKETS[order.channel]) return []; // etiqueta, nota e envio são feitos no painel de lá
   return availableTransitions(ORDER_TRANSITIONS, order.status, user)
     .filter(t => !t.delivery || (t.delivery === 'retirada') === (order.delivery?.method === 'retirada'))
     .map(t => ({ to: t.to, label: t.label, requires: t.requires === 'tracking' && order.delivery?.method === 'motoboy' ? null : t.requires || null }));

@@ -1,15 +1,14 @@
-// Pedidos do site próprio e, com a loja ligada, da Shopee (só para ver: lá é que se manda o pedido).
+// Pedidos do site próprio e, com a conta ligada, da Shopee e do Mercado Livre (só para ver: lá é que se manda).
 // Os do site chegam do servidor dele (POST /api/store/orders) já com o pagamento.
 // A equipe move o andamento aqui (separando, pronto para retirar, enviado com rastreio, entregue)
-// e o site mostra o mesmo andamento para o cliente. Mercado Livre: painel dele.
+// e o site mostra o mesmo andamento para o cliente.
 import { get, post } from '../api.js';
 import { esc, icon, money, num, dateTime, pageHead, empty, openDrawer, statusTag, toast, confirmDialog, button, notice } from '../ui.js';
-import { ORDER_STATUS, PAYMENT_STATUS, PAYMENT_METHODS, DELIVERY_METHODS } from '../../shared/domain.js';
+import { ORDER_STATUS, PAYMENT_STATUS, PAYMENT_METHODS, DELIVERY_METHODS, MARKETS } from '../../shared/domain.js';
 
 const total = o => o.totals?.total ?? o.total ?? 0;
-const isShopee = o => o.channel === 'shopee';
-const SELLER_CENTER = 'https://seller.shopee.com.br/portal/sale/order';
-const PLACES = [['', 'Todos'], ['site', 'Site'], ['shopee', 'Shopee']];
+const placeOf = o => (MARKETS[o.channel] ? o.channel : 'site');
+const PANELS = { shopee: 'https://seller.shopee.com.br/portal/sale/order', mercadolivre: 'https://www.mercadolivre.com.br/vendas/omni/lista' };
 
 const view = {
   id: 'pedidos',
@@ -20,14 +19,17 @@ const view = {
 
   render({ state, data }) {
     const { connected } = data;
-    const both = data.shopee || data.orders.some(isShopee);
-    const place = both ? state.place || '' : '';
-    const orders = data.orders.filter(o => !place || isShopee(o) === (place === 'shopee'));
+    const markets = Object.keys(MARKETS).filter(id => data.markets?.includes(id) || data.orders.some(o => o.channel === id));
+    const both = markets.length > 0;
+    const places = [['', 'Todos'], ['site', 'Site'], ...markets.map(id => [id, MARKETS[id].name])];
+    const place = places.some(([id]) => id === state.place) ? state.place : '';
+    const orders = data.orders.filter(o => !place || placeOf(o) === place);
+    const at = ['no site', ...markets.map(id => MARKETS[id].at)];
     const head = pageHead({
       title: 'Pedidos',
-      lead: both ? 'Compras feitas no site e na Shopee. Nos pedidos do site, mude a situação aqui. Os da Shopee são enviados pelo painel da Shopee e se atualizam sozinhos.'
+      lead: both ? `Compras feitas ${at.slice(0, -1).join(', ')} e ${at.at(-1)}. Nos pedidos do site, mude a situação aqui. Os outros são enviados pelo painel ${markets.map(id => MARKETS[id].of).join(' ou ')} e se atualizam sozinhos.`
         : 'Compras feitas no site da loja. Mude a situação do pedido aqui e o cliente vê a mesma coisa no site.'
-    }) + (both ? `<div class="q-filters" role="group" aria-label="Mostrar só os de um lugar de venda"><div class="chips">${PLACES.map(([id, label]) => `<label class="chip"><input type="radio" name="orderPlace" value="${id}" data-change="place"${place === id ? ' checked' : ''}><span>${label}<b class="chip-n mono">${num(data.orders.filter(o => !id || isShopee(o) === (id === 'shopee')).length)}</b></span></label>`).join('')}</div></div>` : '');
+    }) + (both ? `<div class="q-filters" role="group" aria-label="Mostrar só os de um lugar de venda"><div class="chips">${places.map(([id, label]) => `<label class="chip"><input type="radio" name="orderPlace" value="${id}" data-change="place"${place === id ? ' checked' : ''}><span>${label}<b class="chip-n mono">${num(data.orders.filter(o => !id || placeOf(o) === id).length)}</b></span></label>`).join('')}</div></div>` : '');
     if (!orders.length) {
       return `${head}<section class="panel">${empty({
         title: connected ? 'Nenhum pedido ainda' : 'O site ainda não está ligado',
@@ -49,10 +51,10 @@ const view = {
       <section class="panel flush"><div class="table-wrap"><table class="table">
       <thead><tr><th scope="col">Pedido</th><th scope="col">Cliente</th><th scope="col">Data</th><th scope="col">Entrega</th><th scope="col" class="num">Total</th><th scope="col">Situação</th></tr></thead>
       <tbody>${list.map(o => `<tr class="row-link" data-action="open" data-id="${esc(o.id)}" tabindex="0">
-        <td class="mono">${esc(o.number)}${both ? `<span class="sub">${isShopee(o) ? 'Shopee' : 'Site'}</span>` : ''}</td><td>${esc(o.customer?.name || '—')}<span class="sub">${esc(o.customer?.phone || o.customer?.email || '')}</span></td>
+        <td class="mono">${esc(o.number)}${both ? `<span class="sub">${esc(MARKETS[o.channel]?.name || 'Site')}</span>` : ''}</td><td>${esc(o.customer?.name || '—')}<span class="sub">${esc(o.customer?.phone || o.customer?.email || '')}</span></td>
         <td class="nowrap">${dateTime(o.createdAt)}</td>
         <td>${esc(DELIVERY_METHODS[o.delivery?.method] || o.delivery?.label || '—')}</td>
-        <td class="num mono">${money(total(o))}<span class="sub">${esc(isShopee(o) ? 'Pela Shopee' : PAYMENT_METHODS[o.payment?.method] || '')}</span></td>
+        <td class="num mono">${money(total(o))}<span class="sub">${esc(MARKETS[o.channel] ? 'Pago lá' : PAYMENT_METHODS[o.payment?.method] || '')}</span></td>
         <td>${statusTag(ORDER_STATUS, o.status)}</td></tr>`).join('')}
       </tbody></table></div></section>`;
   },
@@ -63,18 +65,18 @@ const view = {
     ctx.state.current = order;
     const a = order.delivery?.address;
     const t = order.totals || {};
-    const shopee = isShopee(order);
+    const market = MARKETS[order.channel];
     openDrawer({
       eyebrow: statusTag(ORDER_STATUS, order.status),
       title: `Pedido ${order.number}`,
       body: `<dl class="facts">
         <div><dt>Cliente</dt><dd>${esc(order.customer?.name || '—')}${order.customer?.cpf ? `<span class="mono sub">CPF ${esc(order.customer.cpf)}</span>` : ''}</dd></div>
-        <div><dt>Contato</dt><dd>${esc(shopee ? 'Pelo chat da Shopee' : [order.customer?.phone, order.customer?.email].filter(Boolean).join(' · ') || '—')}</dd></div>
+        <div><dt>Contato</dt><dd>${esc(market ? `Pelas mensagens ${market.of}` : [order.customer?.phone, order.customer?.email].filter(Boolean).join(' · ') || '—')}</dd></div>
         <div><dt>Data</dt><dd>${dateTime(order.createdAt)}</dd></div>
-        <div><dt>Pagamento</dt><dd>${esc(shopee ? 'Pela Shopee' : PAYMENT_METHODS[order.payment?.method] || '—')} · ${esc(PAYMENT_STATUS[order.payment?.status] || '—')}${order.payment?.installments ? ` · ${order.payment.installments}x` : ''}</dd></div>
+        <div><dt>Pagamento</dt><dd>${esc(market ? market.at.replace(/^n/, 'N') : PAYMENT_METHODS[order.payment?.method] || '—')} · ${esc(PAYMENT_STATUS[order.payment?.status] || '—')}${order.payment?.installments ? ` · ${order.payment.installments}x` : ''}</dd></div>
         <div><dt>Entrega</dt><dd>${esc(order.delivery?.label || DELIVERY_METHODS[order.delivery?.method] || '—')}</dd></div>
-        ${shopee ? `<div><dt>Despachar até</dt><dd>${order.shipBy ? dateTime(order.shipBy) : '—'}</dd></div>` : `<div><dt>Rastreio</dt><dd class="mono">${esc(order.trackingCode || '—')}</dd></div>`}
-        ${a && shopee ? `<div class="full-row"><dt>Cidade</dt><dd>${esc([a.city, a.state].filter(Boolean).join('/'))}</dd></div>` : a ? `<div class="full-row"><dt>Endereço</dt><dd>${esc([a.recipient, `${a.street || ''}, ${a.number || ''}${a.complement ? ' ' + a.complement : ''}`, a.district, `${a.city || ''}/${a.state || ''}`, a.cep].filter(Boolean).join(' · '))}</dd></div>` : ''}
+        ${market ? `<div><dt>Despachar até</dt><dd>${order.shipBy ? dateTime(order.shipBy) : '—'}</dd></div>` : `<div><dt>Rastreio</dt><dd class="mono">${esc(order.trackingCode || '—')}</dd></div>`}
+        ${a && market ? `<div class="full-row"><dt>Cidade</dt><dd>${esc([a.city, a.state].filter(Boolean).join('/'))}</dd></div>` : a ? `<div class="full-row"><dt>Endereço</dt><dd>${esc([a.recipient, `${a.street || ''}, ${a.number || ''}${a.complement ? ' ' + a.complement : ''}`, a.district, `${a.city || ''}/${a.state || ''}`, a.cep].filter(Boolean).join(' · '))}</dd></div>` : ''}
       </dl>
       <section class="section"><h3>Produtos</h3><div class="table-wrap"><table class="table compact"><thead><tr><th scope="col">Produto</th><th scope="col" class="num">Quant.</th><th scope="col" class="num">Preço</th></tr></thead>
       <tbody>${order.items.map(i => `<tr><td>${esc(i.name)}<span class="mono sub">${esc([i.sku, i.measure].filter(Boolean).join(' · '))}</span></td><td class="num mono">${num(i.qty)}</td><td class="num mono">${money(i.unitPrice)}</td></tr>`).join('')}</tbody></table></div>
@@ -86,10 +88,10 @@ const view = {
         <div><dt>Total</dt><dd class="mono">${money(t.total)}</dd></div>
       </dl></section>
       ${order.attention ? notice(esc(order.attention), 'warn') : ''}
-      ${shopee ? notice('Etiqueta, nota e envio são feitos no painel da Shopee. A situação aqui muda sozinha. A venda só baixa do estoque quando for lançada no sistema da loja (UniPlus).', 'info') : ''}
+      ${market ? notice(`Etiqueta, nota e envio são feitos no painel ${market.of}. A situação aqui muda sozinha. A venda só baixa do estoque quando for lançada no sistema da loja (UniPlus).`, 'info') : ''}
       ${order.status === 'aguardando_pagamento' ? notice('O pagamento ainda não foi confirmado. Não separe o pedido antes de aparecer “Pago”.', 'warn') : ''}
       <section class="section"><h3>O que já aconteceu</h3><ul class="timeline">${(order.timeline || []).slice().reverse().map(h => `<li><span class="tl-when">${dateTime(h.at)}</span><span class="tl-what">${statusTag(ORDER_STATUS, h.status)}${h.by ? ` ${esc(h.by)}` : ''}${h.note ? `<q>${esc(h.note)}</q>` : ''}</span></li>`).join('')}</ul></section>`,
-      footer: shopee ? `<a class="btn primary" href="${SELLER_CENTER}" target="_blank" rel="noopener noreferrer">${icon('external')}<span>Abrir o painel da Shopee</span></a>` : [...(order.transitions || [])].sort((x, y) => (y.to === 'cancelado') - (x.to === 'cancelado'))
+      footer: market ? `<a class="btn primary" href="${PANELS[order.channel]}" target="_blank" rel="noopener noreferrer">${icon('external')}<span>Abrir o painel ${market.of}</span></a>` : [...(order.transitions || [])].sort((x, y) => (y.to === 'cancelado') - (x.to === 'cancelado'))
         .map(tr => button(tr.label, { action: 'move', variant: tr.to === 'cancelado' ? 'ghost danger-text' : 'primary', data: { to: tr.to, requires: tr.requires || '', label: tr.label } })).join('')
     });
   },

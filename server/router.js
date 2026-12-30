@@ -7,11 +7,13 @@ import { HttpError, sendJson, readJsonBody, notFound, forbidden, badRequest, una
 import { authenticate, authenticateConnector, loginLocal, loginDemo, setupFirstOwner, needsSetup, publicUser, requireRole } from './auth.js';
 import { listAudit, audit } from './audit.js';
 import { listProducts, getProduct, forUser } from './services/products.js';
-import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove, shopeeForm, publishToShopee, includePending, pendingForAuto } from './services/queue.js';
-import { startLink, finishLink, unlink } from './services/shopee-link.js';
-import { searchCategories } from './services/shopee-listing.js';
+import { listQueue, getQueueItem, selectProduct, updatePricing, updateContent, transitionQueue, publishToSite, recordListing, removeListing, bulkPrepare, bulkSelect, requestAgent, changeSellAs, variationsFor, bulkSellAs, bulkAgent, repairPhotoRefs, reviewList, bulkSendForApproval, bulkApprove, marketForm, publishToMarket, includePending, pendingForAuto } from './services/queue.js';
+import * as shopeeLink from './services/shopee-link.js';
+import * as mercadoLivreLink from './services/mercadolivre-link.js';
+import { MARKET_SERVICES } from './services/markets.js';
 import { sheetScreen, downloadSheet, confirmSheet, saveSheetBoxes, sheetPhoto } from './services/shopee-sheet.js';
 import { shopeeTick, shopeeDaily, syncShopeeNow } from './services/shopee-orders.js';
+import { mercadoLivreTick, mercadoLivreDaily, syncMercadoLivreNow } from './services/mercadolivre-orders.js';
 import { runInBackground as runListingAgent, agentEnabled, agentTick } from './services/listing-agent.js';
 import {
   listCatalog, getCatalogItem, stockCheck, siteImage, upsertSiteOrder, updateSiteOrder, getSiteOrder, moveOrder,
@@ -118,6 +120,7 @@ const routes = [
     if (allIds) result.received = allIds.length;
     await recordUniplusHeartbeat(result, { force: mode === 'full' });
     await shopeeTick().catch(error => console.error('[shopee] batida:', error.message)); // a cada 10 min: pedidos e o que falhou
+    await mercadoLivreTick().catch(error => console.error('[mercadolivre] batida:', error.message));
     await agentTick().catch(error => console.error('[agente] batida:', error.message)); // a fila anda sem ninguém no portal
     return result;
   }, { auth: 'connector', bodyLimit: 4_000_000 }],
@@ -182,9 +185,10 @@ const routes = [
   ['POST', '/api/queue/:id/sell-as', async ({ user, params, body }) => ({ item: await changeSellAs(user, params.id, body) })],
   ['POST', '/api/queue/:id/agent', async ({ user, params }) => ({ item: await requestAgent(user, params.id) })],
   ['POST', '/api/queue/:id/site', async ({ user, params }) => ({ item: await publishToSite(user, params.id) })],
-  // Shopee (com a loja ligada): sugestões para conferir (?category= troca a categoria) e "Colocar à venda".
-  ['GET', '/api/queue/:id/shopee', ({ user, params, query }) => shopeeForm(user, params.id, { categoryId: query.category })],
-  ['POST', '/api/queue/:id/shopee', async ({ user, params, body }) => ({ item: await publishToShopee(user, params.id, body) })],
+  // Shopee e Mercado Livre (com a conta ligada): sugestões para conferir (?category= troca a categoria) e
+  // "Colocar à venda".
+  ['GET', '/api/queue/:id/:market(shopee|mercadolivre)', ({ user, params, query }) => marketForm(user, params.market, params.id, { categoryId: query.category })],
+  ['POST', '/api/queue/:id/:market(shopee|mercadolivre)', async ({ user, params, body }) => ({ item: await publishToMarket(user, params.market, params.id, body) })],
   ['POST', '/api/queue/:id/listings/:channel', async ({ user, params, body }) => ({ item: await recordListing(user, params.id, params.channel, body) })],
   ['DELETE', '/api/queue/:id/listings/:channel', async ({ user, params }) => ({ item: await removeListing(user, params.id, params.channel) })],
 
@@ -242,6 +246,7 @@ const routes = [
     // Anúncios que ficaram na fila do agente de IA (ninguém abriu a tela desde então).
     if (agentEnabled()) await runListingAgent();
     await shopeeDaily().catch(error => console.error('[shopee] conferência diária:', error.message));
+    await mercadoLivreDaily().catch(error => console.error('[mercadolivre] conferência diária:', error.message));
     return { synced };
   }, { auth: 'public' }],
 
@@ -266,11 +271,15 @@ const routes = [
     return { integrations: await listIntegrations() };
   }],
 
-  // Shopee: ligar a loja (a pessoa autoriza na página da Shopee e volta em /conexao-shopee) e atualizar.
-  ['POST', '/api/shopee/link', ({ user }) => startLink(user)],
-  ['POST', '/api/shopee/link/finish', ({ user, body }) => finishLink(user, body)],
-  ['DELETE', '/api/shopee/link', ({ user }) => unlink(user)],
-  ['POST', '/api/shopee/sync', ({ user }) => { requireRole(user, ['owner', 'manager', 'site']); return syncShopeeNow(); }],
+  // Shopee e Mercado Livre: ligar a conta (a pessoa autoriza na página de lá e volta em /conexao-shopee ou
+  // /conexao-mercado-livre), atualizar agora e procurar categoria.
+  ...[['shopee', shopeeLink, syncShopeeNow], ['mercadolivre', mercadoLivreLink, syncMercadoLivreNow]].flatMap(([id, link, sync]) => [
+    ['POST', `/api/${id}/link`, ({ user }) => link.startLink(user)],
+    ['POST', `/api/${id}/link/finish`, ({ user, body }) => link.finishLink(user, body)],
+    ['DELETE', `/api/${id}/link`, ({ user }) => link.unlink(user)],
+    ['POST', `/api/${id}/sync`, ({ user }) => { requireRole(user, ['owner', 'manager', 'site']); return sync(); }],
+    ['GET', `/api/${id}/categories`, async ({ user, query }) => { requireRole(user, ['owner', 'manager', 'site']); return { categories: await MARKET_SERVICES[id].searchCategories(query.search) }; }]
+  ]),
   // Planilha "Adicionar em massa" da Shopee: lista, arquivo pronto, peso e medidas, "já subi" e as fotos
   // em JPG (públicas: é a Shopee que abre o link).
   ['GET', '/api/shopee/sheet', ({ user }) => sheetScreen(user)],
@@ -278,7 +287,6 @@ const routes = [
   ['POST', '/api/shopee/sheet/boxes', ({ user, body }) => saveSheetBoxes(user, body)],
   ['POST', '/api/shopee/sheet/done', ({ user, body }) => confirmSheet(user, body)],
   ['GET', '/api/shopee/fotos/:id/:key([a-f0-9]+).jpg', ({ params }) => sheetPhoto(params.id, params.key), { auth: 'public' }],
-  ['GET', '/api/shopee/categories', async ({ user, query }) => { requireRole(user, ['owner', 'manager', 'site']); return { categories: await searchCategories(query.search) }; }],
 
   // Histórico
   ['GET', '/api/audit', async ({ user, query }) => {

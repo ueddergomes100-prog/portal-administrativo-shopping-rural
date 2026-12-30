@@ -16,7 +16,9 @@ instantes em ISO 8601 UTC (a interface converte para São Paulo).
 | `orders` | servidor (pedidos do site próprio) | ID `site-<id do site>`: `externalId, number, customer{name,email,phone,cpf}, items[{productId,sku,slug,name,brand,image,measure,unitPrice,qty}], delivery{method,label,price,days,address}, payment{method,status,brand,last4,installments,gateway,gatewayId}, totals{subtotal,couponDiscount,pixDiscount,shipping,total,coupon}, status, timeline[{status,at,by?,note?}], trackingCode, channel, createdAt, syncedAt` (mesmo formato do `Order` do site) |
 | `integrations` | servidor | por ID (`uniplus`, `site`, `ga4`, `googleads`, `metaads`, `leads`, `metaleads`): `status, lastSyncAt, lastError, lastErrorAt, itemCount, settings{storeUrl,notes}` |
 | `integrations/shopeeSync` | servidor | `{ items: { <id do anúncio>: { productId, itemId, factor, price, stock, hidden, sentPrice, sentStock, sentHidden, error, errorAt } } }`: como deve estar × o que já foi mandado |
-| `secrets` | **só o servidor** (regras fechadas) | `shopee` = tokens cifrados (AES-256-GCM, chave tirada da Partner Key); `shopee-link` = pedido de ligação em andamento |
+| `integrations/mercadolivreSync` | servidor | igual ao da Shopee, mais `problem` (parado por lá) |
+| `integrations/agent` | servidor | `waiting: true` = tem anúncio para o agente; a batida do conector retoma |
+| `secrets` | **só o servidor** (regras fechadas) | `shopee` = tokens cifrados (AES-256-GCM, chave tirada da Partner Key); `shopee-link` = pedido de ligação em andamento; `mercadolivre` e `mercadolivre-link`, iguais |
 | `settings` | servidor | `channels` (dono) = `{ items: [{id,name,percent,fixed,fixedBelow,integration,active,note}] }` — sem documento, vale `DEFAULT_CHANNELS`. `workflow` (dono) = `{ split, updatedAt, updatedBy }`: "Cada um faz a sua parte" (Ajustes → Equipe) — sem documento, `split: false` (dono e gerente também preparam); lido com cache de 30 s. `live` (automático) = `{ at, changes: { [coleção ou settings:<doc>]: quando } }`: aviso das telas ao vivo, gravado (com merge, 1 escrita) no fim de cada pedido que muda algo; o navegador escuta este documento (`server/live.js`). `catalog` (automático) = `{ generatedAt, items[...] }`: catálogo do site pronto, refeito quando algo do site muda (`services/catalog.js`) |
 | `metrics` | servidor | por fonte (`ga4`, `googleads`, `metaads`): `{ period, syncedAt, summary[{key,label,value,format}], table{title,columns,rows} }` |
 | `audit` | servidor | `at, actorId, actorName, actorRole, action, entity, entityId, summary, changes{campo:{before,after}}` — nunca editado |
@@ -29,9 +31,10 @@ Definidos em `public/shared/domain.js`:
 - Fila: `selected → preparing → review → approved → published`, mais `blocked` e `archived`.
   `published` é automático quando todos os `listings` estão `done`.
 - Anúncio por canal (`listings`): `idle` (falta publicar) ou `done` (publicado). Marketplaces: `manual: true` e
-  `needsUpdate: true` quando o dono muda o preço depois de anunciado. Shopee ligada: `auto: true` (o portal cuida),
-  `syncError` / `contentError` (última recusa da Shopee). Pela planilha: `sheetAt`, `sheetBy`, `sheetPrice` (última baixada) e `viaSheet: true` (confirmado).
-  Escolhas em `item.shopee{categoryId,brand,attributes,tax,itemId}`.
+  `needsUpdate: true` quando o dono muda o preço depois de anunciado. Marketplace ligado: `auto: true` (o portal cuida),
+  `syncError` / `contentError` (última recusa) e, no Mercado Livre, `statusError` (parado por lá). Pela planilha: `sheetAt`, `sheetBy`, `sheetPrice` (última baixada) e `viaSheet: true` (confirmado).
+  Escolhas em `item.shopee{categoryId,brand,attributes,tax,itemId}` e `item.mercadolivre{categoryId,brand,attributes,listingType,itemId}`.
+  Publicar sozinho: `autoPublish{id,name,at}` = quem mandou vender; `agent.doubts[]` = o que fez o agente parar.
 - Arte: `requested → in_progress → awaiting_approval → approved → published`, mais `changes`.
 - Campanha: `draft → awaiting_approval → approved → running → done`, mais `cancelled`.
 - Promoção: `draft → awaiting_approval → approved` (+ fase calculada: programada/no ar/encerrada), `cancelled`.

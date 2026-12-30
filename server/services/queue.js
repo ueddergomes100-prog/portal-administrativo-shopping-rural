@@ -1,9 +1,9 @@
 // Fila de publicação: do produto escolhido pelo dono até estar à venda em cada canal
 // (site próprio, Shopee, Mercado Livre…). Cada canal tem preço, taxa e líquido próprios.
 // Site próprio: "publicar" coloca o produto no catálogo que o site lê (services/store.js).
-// Shopee, com a loja ligada (Ajustes › Conexões): o portal cria o anúncio e cuida de preço, estoque e
-// pausa (services/shopee-*.js; listings.shopee.auto). Mercado Livre, e a Shopee sem a ligação: a equipe
-// anuncia no painel do canal e registra aqui o link.
+// Shopee e Mercado Livre, com a conta ligada (Ajustes › Conexões): o portal cria o anúncio e cuida de preço,
+// estoque e pausa (services/markets.js; listings.<canal>.auto). Sem a ligação, a equipe anuncia no painel do
+// canal e registra aqui o link.
 import { getStore, C } from '../store/index.js';
 import { audit } from '../audit.js';
 import { badRequest, forbidden, notFound, conflict, clean } from '../http.js';
@@ -15,13 +15,12 @@ import { notify, shortList } from './push.js';
 import { config } from '../config.js';
 import { siteProductUrl, touchCatalog, withDeferredCatalog } from './catalog.js';
 import { siteCategoryIds } from './categories.js';
-import { AGENT_USER, agentEnabled, queueForAgent, hasWaitingAgent, runInBackground } from './listing-agent.js';
+import { AGENT_USER, agentEnabled, queueForAgent, hasWaitingAgent, runInBackground, pickOptions } from './listing-agent.js';
 import { inBackground } from '../background.js';
-import { linkedShopId } from '../integrations/shopee.js';
 import { setIntegrationState } from './integrations.js';
-import { listingForm, readChoices, savedChoices, createItem, updateItem, inspectItem, parseItemRef, shopeeItemUrl } from './shopee-listing.js';
-import { waitsForSheet, REGULATED, plain } from './shopee-sheet.js';
-import { isAuto, trackItem, hideItem, entryOf, wantedFor, pushPending, pushInBackground } from './shopee-sync.js';
+import { waitsForSheet } from './shopee-sheet.js';
+import { REGULATED, plain } from './market-content.js';
+import { MARKET_SERVICES, linkedMarkets, autoMarkets } from './markets.js';
 import {
   QUEUE_STAGES, QUEUE_TRANSITIONS, PRIORITIES, availableTransitions, findTransition, roleMatches, canApprove, channelFees, marginOf, slugify,
   SITE_PETS, SITE_UNITS, SITE_TAGS, isPreparer, todayInSaoPaulo
@@ -84,15 +83,15 @@ export async function listQueue(user, { stage, lite } = {}) {
   if (stage) items = items.filter(i => i.stage === stage);
   // Sobrou anúncio na fila do agente de IA (a chamada anterior acabou o tempo): continua agora.
   if (hasWaitingAgent(items)) runInBackground();
-  const [workflow, shopee] = await Promise.all([getWorkflow(), linkedShopId()]);
-  const out = items.map(item => decorate(item, user, workflow, !!shopee));
+  const [workflow, linked] = await Promise.all([getWorkflow(), linkedMarkets()]);
+  const out = items.map(item => decorate(item, user, workflow, linked));
   return lite ? out.map(liteItem) : out;
 }
 
 // Tela Anúncios (cartões): só o que o cartão usa. A ficha busca o anúncio inteiro (GET /queue/:id).
 // Corta mais da metade do tamanho (descrição, notas do agente, histórico).
 function liteItem(item) {
-  const { content, agent, stageHistory, transitions, shopee, ...rest } = item;
+  const { content, agent, stageHistory, transitions, shopee, mercadolivre, ...rest } = item;
   return {
     ...rest,
     content: { title: content?.title || '', imageRefs: (content?.imageRefs || []).slice(0, 1) },
@@ -110,12 +109,13 @@ export async function getQueueItem(user, id) {
 
 // Quem prepara e coloca à venda depende de "Cada um faz a sua parte" (settings/workflow).
 async function decorated(item, user) {
-  const [workflow, shopee] = await Promise.all([getWorkflow(), linkedShopId()]);
-  return decorate(item, user, workflow, !!shopee);
+  const [workflow, linked] = await Promise.all([getWorkflow(), linkedMarkets()]);
+  return decorate(item, user, workflow, linked);
 }
 
-function decorate(item, user, workflow, shopeeLinked = false) {
+function decorate(item, user, workflow, linked = []) {
   const preparer = isPreparer(user, workflow);
+  const sells = id => linked.includes(id) && preparer && ['approved', 'published'].includes(item.stage) && (item.channels || []).some(c => c.id === id);
   const auto = !!item.autoPublish && workflow.autopilot;
   const out = {
     ...item,
@@ -127,10 +127,11 @@ function decorate(item, user, workflow, shopeeLinked = false) {
       changeSellAs: (preparer || isPricer(user)) && item.stage !== 'archived',
       editContent: preparer && ['selected', 'preparing'].includes(item.stage),
       publish: preparer && ['approved', 'published'].includes(item.stage),
-      // Shopee ligada: o portal coloca à venda e atualiza lá (senão, anuncia à mão e registra o link).
+      // Conta ligada: o portal coloca à venda e atualiza lá (senão, anuncia à mão e registra o link).
       // Sem a ligação, o que foi marcado para a Shopee vai pela planilha (services/shopee-sheet.js).
-      sheet: !shopeeLinked && preparer && waitsForSheet(item),
-      shopee: shopeeLinked && preparer && ['approved', 'published'].includes(item.stage) && (item.channels || []).some(c => c.id === 'shopee'),
+      sheet: !linked.includes('shopee') && preparer && waitsForSheet(item),
+      shopee: sells('shopee'),
+      mercadolivre: sells('mercadolivre'),
       runAgent: agentEnabled() && (preparer || canApprove(user)) && ['selected', 'preparing'].includes(item.stage) && !['pending', 'running'].includes(item.agent?.status),
       siteUrl: config.store.publicUrl || ''
     }
@@ -367,9 +368,9 @@ export async function repriceItem(user, item, input, extra = {}) {
     const datesChanged = item.promoStart !== pricing.promoStart || item.promoEnd !== pricing.promoEnd;
     const changed = old && (old.price !== channel.price || old.promoPrice !== channel.promoPrice || (datesChanged && (old.promoPrice != null || channel.promoPrice != null)));
     if (!changed || channel.integration || listings[channel.id]?.status !== 'done') continue;
-    // Na Shopee ligada o preço normal vai sozinho; só a promoção ainda é cadastrada lá à mão.
+    // Com a conta ligada o preço normal vai sozinho; só a promoção ainda é cadastrada lá à mão.
     const promoChanged = old.promoPrice !== channel.promoPrice || (datesChanged && (old.promoPrice != null || channel.promoPrice != null));
-    if (channel.id === 'shopee' && listings.shopee.auto && !promoChanged) continue;
+    if (listings[channel.id].auto && !promoChanged) continue;
     listings[channel.id] = { ...listings[channel.id], needsUpdate: true };
   }
   const patch = {
@@ -387,8 +388,12 @@ export async function repriceItem(user, item, input, extra = {}) {
   saved = await settleStage(store, saved, user);
   invalidateProductCache();
   await touchCatalog(item, saved);
-  if (isAuto(saved)) { await trackItem(saved, product); pushInBackground(); }
-  else if (isAuto(item)) { await hideItem(id); pushInBackground(); } // tirou a Shopee dos lugares de venda
+  for (const { sync } of Object.values(MARKET_SERVICES)) {
+    if (sync.isAuto(saved)) await sync.trackItem(saved, product);
+    else if (sync.isAuto(item)) await sync.hideItem(id); // saiu dos lugares de venda
+    else continue;
+    sync.pushInBackground();
+  }
   await audit(user, { action: 'queue.pricing', entity: 'queue', entityId: id, summary: `Atualizou canais e preços de ${item.productSnapshot.name}`, before: item, after: saved });
   return decorated(saved, user);
 }
@@ -767,18 +772,18 @@ export async function transitionQueue(user, id, { to, note }, { silent = false, 
   if (to === 'approved') patch.approvedBy = { id: user.id, name: user.name, at: now() };
   // Devolvido, pausado ou arquivado: volta ao caminho com aprovação até alguém mandar vender de novo.
   if (item.autoPublish && (['blocked', 'archived'].includes(to) || (to === 'preparing' && item.stage !== 'selected'))) patch.autoPublish = null;
-  // Bloquear ou arquivar tira o produto do site na hora e pausa na Shopee ligada (se ela não responder,
-  // o portal continua tentando). Nos outros marketplaces, a equipe pausa no painel.
+  // Bloquear ou arquivar tira o produto do site na hora e pausa onde o portal cuida do anúncio (se não
+  // responderem, ele continua tentando). No que foi anunciado à mão, a equipe pausa no painel.
   if (['blocked', 'archived'].includes(to)) {
     const off = { status: 'idle', externalId: '', url: '', publishedAt: null, removedAt: now(), removedBy: user.name };
-    const gone = { ...(item.listings?.site?.status === 'done' ? { site: off } : {}), ...(isAuto(item) ? { shopee: off } : {}) };
+    const gone = { ...(item.listings?.site?.status === 'done' ? { site: off } : {}), ...Object.fromEntries(autoMarkets(item).map(m => [m.id, off])) };
     if (Object.keys(gone).length) patch.listings = { ...item.listings, ...gone };
-    if (gone.shopee) { await hideItem(id); pushInBackground(); }
+    for (const { sync } of autoMarkets(item)) { await sync.hideItem(id); sync.pushInBackground(); }
   }
   let saved = await store.update(C.queue, id, patch);
   if (to === 'approved') saved = await settleStage(store, saved, user, { silent });
   if (to === 'approved' && saved.stage === 'approved') saved = await publishWhenApproved(user, store, saved, { silent: true, takenSlugs });
-  if (to === 'approved' && isAuto(saved)) inBackground('shopee-texto', () => refreshOnShopee(saved));
+  if (to === 'approved') for (const market of autoMarkets(saved)) inBackground(`${market.id}-texto`, () => refreshOnMarket(market, saved));
   invalidateProductCache();
   await touchCatalog(item, saved);
   await audit(user, {
@@ -791,18 +796,18 @@ export async function transitionQueue(user, id, { to, note }, { silent = false, 
     if (!boss) saved = await store.update(C.queue, id, { autoPublish: null }); // quem mandou não aprova mais: espera o dono
     else {
       const done = await transitionQueue(boss, id, { to: 'approved', note: 'Publicado sozinho: já tinha mandado vender' }, { silent, takenSlugs });
-      return decorated((await publishAutoOnShopee(id)) || done, user);
+      return decorated((await publishAutoOnMarkets(id)) || done, user);
     }
   }
   if (!silent) await notifyStage(user, item, saved, cleanNote);
   return decorated(saved, user);
 }
 
-// Falta ir para a Shopee sozinho? Nunca o que já está lá, o que já foi numa planilha (sairia repetido)
-// nem o que ela já recusou (espera alguém ver o motivo).
-export function waitsForShopee(item) {
-  const l = item.listings?.shopee || {};
-  return !!item.autoPublish && item.stage === 'approved' && (item.channels || []).some(c => c.id === 'shopee')
+// Falta ir para lá sozinho? Nunca o que já está lá, o que já foi numa planilha (sairia repetido) nem o que
+// já foi recusado (espera alguém ver o motivo).
+export function waitsForMarket(item, marketId) {
+  const l = item.listings?.[marketId] || {};
+  return !!item.autoPublish && item.stage === 'approved' && (item.channels || []).some(c => c.id === marketId)
     && l.status !== 'done' && !l.sheetAt && !l.contentError;
 }
 // Estava esperando aprovação quando o dono ligou a chave: aprova em nome dele.
@@ -813,22 +818,29 @@ export async function approveOnItsOwn(id) {
   const boss = await autoApprover(item);
   if (!boss) { await store.update(C.queue, id, { autoPublish: null }); return null; }
   const done = await transitionQueue(boss, id, { to: 'approved', note: 'Publicado sozinho: já tinha mandado vender' }, { silent: true });
-  return (await publishAutoOnShopee(id)) || done;
+  return (await publishAutoOnMarkets(id)) || done;
 }
-export async function publishAutoOnShopee(id) {
+// Coloca nos lugares ligados em que falta. Devolve o anúncio, ou null se não havia nada para fazer (ou se
+// estava tudo fora do ar: a próxima rodada tenta de novo).
+export async function publishAutoOnMarkets(id) {
   const store = getStore();
-  const item = await store.get(C.queue, id);
-  if (!item || !waitsForShopee(item) || !(await linkedShopId()) || !(await autoApprover(item))) return null;
-  try {
-    const { stock } = wantedFor(item, await getProduct(item.productId));
-    if (REGULATED.test(plain(`${item.content?.title} ${item.productSnapshot?.name}`))) throw badRequest('Parece remédio ou veneno, e a Shopee pode proibir. Se puder vender lá, toque em “Colocar à venda na Shopee”.');
-    if (!(stock > 0)) throw badRequest('Sem estoque no sistema da loja. Quando chegar, toque em “Colocar à venda na Shopee”.');
-    await publishToShopee(AGENT_USER, id, { auto: true });
-  } catch (error) {
-    if (error.offline) return null; // Shopee fora do ar: a próxima rodada tenta de novo
-    await store.merge(C.queue, id, { listings: { shopee: { contentError: error.message } } });
+  let changed = false;
+  for (const marketId of await linkedMarkets()) {
+    const item = await store.get(C.queue, id);
+    if (!item || !waitsForMarket(item, marketId) || !(await autoApprover(item))) continue;
+    const { the, at, sync } = MARKET_SERVICES[marketId];
+    try {
+      const { stock } = sync.wantedFor(item, await getProduct(item.productId));
+      if (REGULATED.test(plain(`${item.content?.title} ${item.productSnapshot?.name}`))) throw badRequest(`Parece remédio ou veneno, e ${the} pode proibir. Se puder vender lá, toque em “Colocar à venda ${at}”.`);
+      if (!(stock > 0)) throw badRequest(`Sem estoque no sistema da loja. Quando chegar, toque em “Colocar à venda ${at}”.`);
+      await publishToMarket(AGENT_USER, marketId, id, { auto: true });
+    } catch (error) {
+      if (error.offline || error.busy) continue; // fora do ar, ou outra rodada já está mandando
+      await store.merge(C.queue, id, { listings: { [marketId]: { contentError: error.message } } });
+    }
+    changed = true;
   }
-  return store.get(C.queue, id);
+  return changed ? store.get(C.queue, id) : null;
 }
 
 // Quando todos os canais escolhidos estão publicados, o item vai para "Publicado".
@@ -984,23 +996,24 @@ export async function bulkSelect(user, input) {
 }
 
 // ---------------------------------------------------------------------------
-// Shopee (com a loja ligada)
+// Shopee e Mercado Livre (com a conta ligada)
 // ---------------------------------------------------------------------------
-async function loadForShopee(user, id) {
-  const loaded = await loadForListing(user, id, 'shopee');
-  if (!(await linkedShopId())) throw badRequest('A loja da Shopee ainda não está ligada. Ligue em Ajustes › Conexões.');
-  return loaded;
+async function loadForMarket(user, marketId, id) {
+  const market = MARKET_SERVICES[marketId];
+  if (!market) throw notFound('Lugar de venda não encontrado.');
+  const loaded = await loadForListing(user, id, marketId);
+  if (!(await market.linked())) throw badRequest(`A conta ${market.of} ainda não está ligada. Ligue em Ajustes › Conexões.`);
+  return { ...loaded, market, state: (await loaded.store.get(C.integrations, marketId)) || {} };
 }
 
-// Sugestões para a pessoa conferir antes de mandar (categoria, marca, o que a Shopee obriga).
-export async function shopeeForm(user, id, { categoryId } = {}) {
-  const { store, item, channel } = await loadForShopee(user, id);
-  const [form, state, product] = await Promise.all([listingForm(item, { categoryId }), store.get(C.integrations, 'shopee'), getProduct(item.productId)]);
-  // CFOP, CSOSN e origem costumam ser iguais para a loja toda: vêm os do último anúncio.
-  return { ...form, tax: { ...(state?.taxDefaults || {}), ...form.tax }, price: channel.price, stock: wantedFor(item, product).stock };
+// Sugestões para a pessoa conferir antes de mandar (categoria, marca, o que o lugar obriga).
+export async function marketForm(user, marketId, id, { categoryId } = {}) {
+  const { market, item, channel, state } = await loadForMarket(user, marketId, id);
+  const [form, product] = await Promise.all([market.listingForm(item, { categoryId, state }), getProduct(item.productId)]);
+  return { ...form, price: channel.price, stock: market.sync.wantedFor(item, product).stock };
 }
 
-// Peso e medidas da embalagem preenchidos na tela da Shopee: ficam no anúncio e valem também para o
+// Peso e medidas da embalagem preenchidos na tela de colocar à venda: ficam no anúncio e valem também para o
 // frete do site. Não passam por nova aprovação (são a caixa, não o texto nem as fotos).
 export async function saveBox(store, user, item, box) {
   if (!box || typeof box !== 'object') return item;
@@ -1025,88 +1038,94 @@ export async function saveBox(store, user, item, box) {
 
 const sending = new Set();
 const SENDING_MS = 3 * 60_000;
-// Cria o anúncio na Shopee; se ele já existe lá (pausado ou à venda), atualiza em vez de criar outro.
-// input: { name, categoryId, brand, attributes: { id: { values, unit } }, tax, box } ou { auto: true } (sugestões).
-export async function publishToShopee(user, id, input = {}) {
-  const loaded = await loadForShopee(user, id);
-  const { store, channel } = loaded;
+// Cria o anúncio lá; se ele já existe (pausado ou à venda), atualiza em vez de criar outro.
+// input: { name, categoryId, brand, attributes: { id: { values, unit } }, box, … } ou { auto: true } (sugestões).
+export async function publishToMarket(user, marketId, id, input = {}) {
+  const loaded = await loadForMarket(user, marketId, id);
+  const { store, channel, market, state } = loaded;
+  const { sync, at } = market;
   let { item } = loaded;
-  const current = item.listings?.shopee || {};
-  if (current.status === 'done' && !current.auto) throw conflict('Este anúncio foi marcado como feito à mão na Shopee. Para o portal cuidar dele, toque em “Deixar no automático”.');
-  if (current.status === 'done' && input.auto) throw conflict('Este anúncio já está à venda na Shopee.');
-  if (sending.has(id) || Date.now() - Date.parse(current.sendingAt || 0) < SENDING_MS) throw conflict('Este anúncio está sendo enviado para a Shopee agora. Espere um pouco.');
-  sending.add(id);
+  const current = item.listings?.[marketId] || {};
+  if (current.status === 'done' && !current.auto) throw conflict(`Este anúncio foi marcado como feito à mão ${at}. Para o portal cuidar dele, toque em “Deixar no automático”.`);
+  if (current.status === 'done' && input.auto) throw conflict(`Este anúncio já está à venda ${at}.`);
+  const key = `${marketId}:${id}`;
+  if (sending.has(key) || Date.now() - Date.parse(current.sendingAt || 0) < SENDING_MS) throw Object.assign(conflict(`Este anúncio está sendo enviado ${market.to} agora. Espere um pouco.`), { busy: true });
+  sending.add(key);
   try {
     item = await saveBox(store, user, item, input.box);
-    const choices = await readChoices(item, input);
+    const choices = await market.readChoices(item, input, { state, pick: agentEnabled() ? pickOptions : null });
     const product = await getProduct(item.productId);
-    const { price, stock } = wantedFor(item, product);
-    await store.merge(C.queue, id, { listings: { shopee: { sendingAt: now() } } });
-    let itemId = item.shopee?.itemId;
-    if (itemId && !(await inspectItem(itemId)).exists) itemId = null; // apagado lá: cria de novo
+    const { price, stock } = sync.wantedFor(item, product);
+    await store.merge(C.queue, id, { listings: { [marketId]: { sendingAt: now() } } });
+    let itemId = item[marketId]?.itemId;
+    let contentError = '';
+    if (itemId && !(await market.inspectItem(itemId)).exists) itemId = null; // apagado lá: cria de novo
     if (itemId) {
-      await updateItem(item, choices, itemId);
-      await trackItem(item, product, { itemId });
-      await pushPending({ retryNow: true });
-      const entry = await entryOf(id);
+      await market.updateItem(item, choices, itemId);
+      await sync.trackItem(item, product, { itemId, problem: '' });
+      await sync.pushPending({ retryNow: true });
+      const entry = await sync.entryOf(id);
       if (entry?.error) {
-        if (current.status !== 'done') await hideItem(id);
+        if (current.status !== 'done') await sync.hideItem(id);
         throw badRequest(entry.error);
       }
     } else {
-      itemId = await createItem(item, choices, { price, stock });
-      await store.merge(C.queue, id, { shopee: { itemId } }); // se algo falhar daqui para a frente, não cria outro igual
-      await trackItem(item, product, { itemId, sentPrice: price, sentStock: stock, sentHidden: false, error: '' });
+      const known = Object.values(await sync.readEntries()).map(e => String(e.itemId || ''));
+      itemId = await market.createItem(item, choices, { price, stock, known });
+      await store.merge(C.queue, id, { [marketId]: { itemId } }); // se algo falhar daqui para a frente, não cria outro igual
+      await sync.trackItem(item, product, { itemId, sentPrice: price, sentStock: stock, sentHidden: false, error: '', problem: '' });
+      await market.settle?.(item, choices, itemId).catch(error => { contentError = `O anúncio entrou, mas a descrição não foi: ${error.message} Toque em “Mudar dados ${at}” para mandar.`; });
     }
     const fresh = await store.get(C.queue, id); // o envio demora: relê para não desfazer outra mudança
     const listing = {
-      status: 'done', auto: true, manual: false, externalId: itemId, url: await shopeeItemUrl(itemId),
+      status: 'done', auto: true, manual: false, externalId: itemId, url: await market.itemUrl(itemId),
       publishedAt: current.status === 'done' ? current.publishedAt : now(), by: current.status === 'done' ? current.by : user.name,
+      ...(contentError ? { contentError } : {}),
       ...(current.status === 'done' && current.needsUpdate ? { needsUpdate: true } : {}) // promoção ainda por cadastrar lá
     };
-    let saved = await store.update(C.queue, id, { shopee: { ...choices, itemId }, listings: { ...fresh.listings, shopee: listing }, updatedAt: now(), updatedBy: user.id });
+    let saved = await store.update(C.queue, id, { [marketId]: { ...choices, itemId }, listings: { ...fresh.listings, [marketId]: listing }, updatedAt: now(), updatedBy: user.id });
     saved = await settleStage(store, saved, user, { silent: input.auto === true });
     invalidateProductCache();
-    const { same_state_cfop, diff_state_cfop, csosn, origin } = choices.tax;
-    if (!input.auto && same_state_cfop) await setIntegrationState('shopee', { taxDefaults: Object.fromEntries(Object.entries({ same_state_cfop, diff_state_cfop, csosn, origin }).filter(([, v]) => v)) });
+    const defaults = !input.auto && market.remember(choices);
+    if (defaults) await setIntegrationState(marketId, defaults);
     await audit(user, {
-      action: 'queue.publish_shopee', entity: 'queue', entityId: id,
-      summary: `${current.status === 'done' ? 'Atualizou' : 'Colocou à venda'} ${item.productSnapshot.name} na Shopee por R$ ${channel.price.toFixed(2).replace('.', ',')} (${choices.categoryPath})`
+      action: `queue.publish_${marketId}`, entity: 'queue', entityId: id,
+      summary: `${current.status === 'done' ? 'Atualizou' : 'Colocou à venda'} ${item.productSnapshot.name} ${at} por R$ ${channel.price.toFixed(2).replace('.', ',')} (${choices.categoryPath})`
     });
     return decorated(saved, user);
   } catch (error) {
-    await store.merge(C.queue, id, { listings: { shopee: { sendingAt: null } } });
+    await store.merge(C.queue, id, { listings: { [marketId]: { sendingAt: null } } });
     throw error;
   } finally {
-    sending.delete(id);
+    sending.delete(key);
   }
 }
 
-// "Corrigir anúncio" aprovado de novo: o texto e as fotos novos vão para a Shopee em segundo plano.
-async function refreshOnShopee(item) {
+// "Corrigir anúncio" aprovado de novo: o texto e as fotos novos vão para lá em segundo plano.
+async function refreshOnMarket(market, item) {
   let patch = { contentError: '' };
   try {
     // Anúncio feito lá à mão e adotado pelo portal: a categoria não foi escolhida aqui, então só avisa.
-    if (!item.shopee?.categoryId) patch = { contentError: 'O texto ou as fotos mudaram. Toque em “Mudar dados na Shopee” para mandar.' };
-    else await updateItem(item, savedChoices(item), item.shopee.itemId);
+    if (!item[market.id]?.categoryId) patch = { contentError: `O texto ou as fotos mudaram. Toque em “Mudar dados ${market.at}” para mandar.` };
+    else await market.updateItem(item, market.savedChoices(item), item[market.id].itemId);
   } catch (error) {
     patch = { contentError: `O texto e as fotos novos não foram: ${error.message}` };
   }
-  if (patch.contentError || item.listings.shopee.contentError) await getStore().merge(C.queue, item.id, { listings: { shopee: patch } });
+  if (patch.contentError || item.listings[market.id].contentError) await getStore().merge(C.queue, item.id, { listings: { [market.id]: patch } });
 }
 
-// Anúncio feito à mão na Shopee: com a loja ligada, o portal passa a cuidar do preço e do estoque.
-// Devolve o número do anúncio, ou null quando continua à mão (sem número, loja desligada ou anúncio
+// Anúncio feito à mão lá: com a conta ligada, o portal passa a cuidar do preço e do estoque.
+// Devolve o número do anúncio, ou null quando continua à mão (sem número, conta desligada ou anúncio
 // com variações dentro dele, que o portal não controla).
-async function adoptShopeeItem(item, url, externalId) {
-  const shopId = await linkedShopId();
-  const ref = shopId && parseItemRef(url, externalId);
+async function adoptItem(market, item, url, externalId) {
+  const account = await market?.linked();
+  const ref = account && market.parseItemRef(url, externalId);
   if (!ref) return null;
-  if (ref.shopId && ref.shopId !== String(shopId)) throw badRequest('Esse link é de um anúncio de outra loja. Confira o link.');
-  const found = await inspectItem(ref.itemId);
-  if (!found.exists) throw badRequest('Não achei esse anúncio na sua loja da Shopee. Confira o link ou o número.');
+  const found = ref.shopId && ref.shopId !== String(account) ? { mine: false } : await market.inspectItem(ref.itemId);
+  if (found.mine === false && (found.exists || ref.shopId)) throw badRequest('Esse link é de um anúncio de outra loja. Confira o link.');
+  if (!found.exists) throw badRequest(`Não achei esse anúncio na conta da loja ${market.at}. Confira o link ou o número.`);
   if (found.hasVariations) return null;
-  await trackItem(item, await getProduct(item.productId), { itemId: ref.itemId, sentPrice: null, sentStock: null, sentHidden: false });
+  await market.sync.trackItem(item, await getProduct(item.productId), { itemId: ref.itemId, sentPrice: null, sentStock: null, sentHidden: false, problem: '' });
   return ref.itemId;
 }
 
@@ -1121,13 +1140,14 @@ export async function recordListing(user, id, channelId, input) {
   const fromSheet = item.listings?.[channelId]?.status === 'done' && item.listings[channelId].viaSheet;
   if (!url && !externalId && !fromSheet) throw badRequest('Cole o link ou o número do anúncio, para a equipe poder conferir.');
   const listing = { status: 'done', manual: true, by: user.name, publishedAt: now(), url, externalId, note: clean.text(input.note, { max: 500 }), ...(fromSheet ? { viaSheet: true } : {}) };
-  const adopted = channelId === 'shopee' ? await adoptShopeeItem(item, url, externalId) : null;
-  if (adopted) Object.assign(listing, { auto: true, manual: false, externalId: adopted, url: url || await shopeeItemUrl(adopted) });
+  const market = MARKET_SERVICES[channelId];
+  const adopted = await adoptItem(market, item, url, externalId);
+  if (adopted) Object.assign(listing, { auto: true, manual: false, externalId: adopted, url: url || await market.itemUrl(adopted) });
   let saved = await store.update(C.queue, id, {
     listings: { ...item.listings, [channelId]: listing }, updatedAt: now(), updatedBy: user.id,
-    ...(adopted ? { shopee: { ...item.shopee, itemId: adopted } } : {})
+    ...(adopted ? { [channelId]: { ...item[channelId], itemId: adopted } } : {})
   });
-  if (adopted) pushInBackground();
+  if (adopted) market.sync.pushInBackground();
   saved = await settleStage(store, saved, user);
   invalidateProductCache();
   await audit(user, { action: 'queue.listing', entity: 'queue', entityId: id, summary: `Registrou anúncio de ${item.productSnapshot.name} em ${channel.name}` });
@@ -1139,12 +1159,12 @@ export async function removeListing(user, id, channelId) {
   const { store, item, channel } = await loadForListing(user, id, channelId);
   const before = item.listings?.[channelId];
   if (before?.status !== 'done') throw badRequest(`${channel.name} ainda não está marcado como à venda.`);
-  const auto = channelId === 'shopee' && before.auto;
+  const market = before.auto ? MARKET_SERVICES[channelId] : null;
   let pending = false;
-  if (auto) {
-    await hideItem(id);
-    await pushPending({ retryNow: true });
-    pending = !(await entryOf(id))?.sentHidden;
+  if (market) {
+    await market.sync.hideItem(id);
+    await market.sync.pushPending({ retryNow: true });
+    pending = !(await market.sync.entryOf(id))?.sentHidden;
   }
   const listing = { status: 'idle', externalId: '', url: '', publishedAt: null, removedAt: now(), removedBy: user.name };
   let saved = await store.update(C.queue, id, { listings: { ...item.listings, [channelId]: listing }, updatedAt: now(), updatedBy: user.id });
@@ -1153,7 +1173,7 @@ export async function removeListing(user, id, channelId) {
   await touchCatalog(item);
   await audit(user, {
     action: 'queue.listing_removed', entity: 'queue', entityId: id,
-    summary: channel.integration === 'site' || auto ? `Tirou ${item.productSnapshot.name} ${auto ? 'da Shopee' : 'do site'}` : `Desfez o registro de ${item.productSnapshot.name} em ${channel.name}`
+    summary: channel.integration === 'site' || market ? `Tirou ${item.productSnapshot.name} ${market ? market.of : 'do site'}` : `Desfez o registro de ${item.productSnapshot.name} em ${channel.name}`
   });
-  return { ...(await decorated(saved, user)), ...(pending ? { warning: 'A Shopee não respondeu agora. O portal continua tentando pausar o anúncio lá.' } : {}) };
+  return { ...(await decorated(saved, user)), ...(pending ? { warning: `${market.name}: sem resposta agora. O portal continua tentando pausar o anúncio lá.` } : {}) };
 }

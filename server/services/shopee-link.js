@@ -43,6 +43,7 @@ export async function finishLink(user, input = {}) {
   const session = await openSession({ code, shopId, mainAccountId });
   const shopName = await shopCall('/api/v2/shop/get_profile').then(r => r.shop_name || '').catch(() => '');
   await setIntegrationState('shopee', { status: 'connected', lastError: '', lastErrorAt: null, lastSyncAt: new Date().toISOString(), shopName, shopId: session.shopId });
+  await setIntegrationState('agent', { waiting: true }); // com “Publicar sozinho” ligado, manda o que esperava esta conta
   await audit(user, { action: 'integrations.shopee_link', entity: 'integrations', entityId: 'shopee', summary: `Ligou a loja da Shopee${shopName ? ` (${shopName})` : ''}` });
   return { shopName };
 }

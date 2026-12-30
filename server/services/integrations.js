@@ -4,10 +4,10 @@
 // Nada aqui inventa dados: sem credencial, o status é "não conectado".
 import { config } from '../config.js';
 import { getStore, C } from '../store/index.js';
-import { INTEGRATIONS } from '../../public/shared/domain.js';
+import { INTEGRATIONS, MARKETS } from '../../public/shared/domain.js';
 import { badRequest } from '../http.js';
 import { agentMonthUsage } from './listing-agent.js';
-import { linkedShopId } from '../integrations/shopee.js';
+import { linkedMarkets } from './markets.js';
 
 // UniPlus: no servidor da loja o portal lê a API direto (UNIPLUS_API_URL); na Vercel quem manda os
 // produtos é o conector na máquina da loja, autenticado com CONNECTOR_TOKEN.
@@ -25,6 +25,7 @@ const configured = {
   uniplus: () => !!(config.isVercel ? config.connectorToken : config.uniplus.apiUrl),
   site: () => !!(config.store.apiToken && config.store.publicUrl && config.store.portalPublicUrl),
   shopee: () => !!(config.shopee.partnerId && config.shopee.partnerKey),
+  mercadolivre: () => !!(config.mercadoLivre.clientId && config.mercadoLivre.clientSecret),
   ga4: () => !!(config.ga4.propertyId && config.ga4.credentials),
   googleads: () => !!(config.googleAds.customerId && config.googleAds.developerToken && config.googleAds.clientId && config.googleAds.clientSecret && config.googleAds.refreshToken),
   metaads: () => !!(config.metaAds.accountId && config.metaAds.accessToken),
@@ -35,6 +36,7 @@ const partially = {
   uniplus: () => false,
   site: () => !!(config.store.apiToken || config.store.publicUrl),
   shopee: () => !!config.shopee.partnerId,
+  mercadolivre: () => !!config.mercadoLivre.clientId,
   ga4: () => !!config.ga4.propertyId,
   googleads: () => !!config.googleAds.customerId,
   metaads: () => !!config.metaAds.accountId,
@@ -43,7 +45,7 @@ const partially = {
 };
 
 // Integrações com código de comunicação pronto.
-const IMPLEMENTED = new Set(['uniplus', 'site', 'shopee', 'ga4', 'googleads', 'metaads', 'leads', 'agent']);
+const IMPLEMENTED = new Set(['uniplus', 'site', 'shopee', 'mercadolivre', 'ga4', 'googleads', 'metaads', 'leads', 'agent']);
 
 export async function setIntegrationState(id, patch) {
   const store = getStore();
@@ -55,7 +57,7 @@ export async function listIntegrations() {
   const saved = Object.fromEntries((await getStore().list(C.integrations)).map(doc => [doc.id, doc]));
   // Agente de IA: quantos anúncios preparou e quanto gastou no mês (pela tabela de preços, em dólar).
   const agentUsage = config.agent.apiKey ? await agentMonthUsage() : null;
-  const shopId = await linkedShopId();
+  const linked = await linkedMarkets();
   return Object.entries(INTEGRATIONS).map(([id, meta]) => {
     const state = saved[id] || {};
     const hasCredentials = configured[id]();
@@ -65,8 +67,8 @@ export async function listIntegrations() {
     else if (hasCredentials && state.status === 'connected') status = 'connected';
     else if (hasCredentials) status = 'awaiting_auth';
     else if (partially[id]()) status = 'awaiting_auth';
-    // Shopee: com o App configurado, só funciona depois que o dono da loja autoriza.
-    if (id === 'shopee' && hasCredentials && !shopId) status = 'awaiting_auth';
+    // Shopee e Mercado Livre: com o App configurado, só funciona depois que o dono da loja autoriza.
+    if (MARKETS[id] && hasCredentials && !linked.includes(id)) status = 'awaiting_auth';
     let lastError = hasCredentials ? state.lastError || '' : '';
     // UniPlus "funcionando" mas o computador da loja parou de mandar notícias.
     if (id === 'uniplus' && status === 'connected' && state.lastSyncAt && Date.now() - Date.parse(state.lastSyncAt) > UNIPLUS_SILENCE_MS) {
@@ -90,7 +92,7 @@ export async function listIntegrations() {
       // Só os NOMES das variáveis que faltam, nunca valores. Ligado = nada faltando.
       missingEnv: hasCredentials ? [] : env.filter(name => !process.env[name]),
       ...(id === 'ga4' && config.ga4.credentials ? { accessEmail: serviceEmail(config.ga4.credentials) } : {}),
-      ...(id === 'shopee' ? { linked: !!shopId, shopName: shopId ? state.shopName || '' : '', sandbox: config.shopee.sandbox } : {}),
+      ...(MARKETS[id] ? { linked: linked.includes(id), shopName: linked.includes(id) ? state.shopName || '' : '', sandbox: id === 'shopee' && config.shopee.sandbox } : {}),
       ...(id === 'agent' && agentUsage ? { usage: agentUsage } : {})
     };
   });
@@ -101,6 +103,7 @@ const EDITABLE = {
   uniplus: ['notes'],
   site: ['notes'],
   shopee: ['notes'],
+  mercadolivre: ['notes'],
   ga4: ['notes'],
   googleads: ['notes'],
   metaads: ['notes'],

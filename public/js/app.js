@@ -5,7 +5,7 @@ import { initAuth, storedSession, signOut, authMode } from './auth.js';
 import { esc, icon, initials, toast, closeLayers, closeTopLayer, formData, formError, errorState, loading, keepingFocus } from './ui.js';
 import { startLive } from './live.js';
 import { refreshPush, disablePush, listenForPushClicks } from './push.js';
-import { ROLES } from '../shared/domain.js';
+import { ROLES, MARKETS } from '../shared/domain.js';
 import { renderLogin } from './views/login.js';
 import dashboard from './views/dashboard.js';
 import products from './views/products.js';
@@ -535,20 +535,23 @@ async function showLogin(message) {
   renderLogin(login, { config: app.config, message, onSignedIn: start });
 }
 
-// Volta da página da Shopee (Conexões › Ligar a loja). Quem entrou agora termina a ligação; o código sai
-// do endereço na hora e vale uma vez só.
-function takeShopeeReturn() {
-  if (location.pathname !== '/conexao-shopee') return null;
+// Volta da página da Shopee ou do Mercado Livre (Conexões › Ligar a loja). Quem entrou agora termina a
+// ligação; o código sai do endereço na hora e vale uma vez só.
+const RETURNS = { '/conexao-shopee': 'shopee', '/conexao-mercado-livre': 'mercadolivre' };
+function takeMarketReturn() {
+  const id = RETURNS[location.pathname];
+  if (!id) return null;
   const q = new URLSearchParams(location.search);
   history.replaceState(null, '', '/#/integracoes');
-  return { code: q.get('code') || '', shopId: q.get('shop_id') || '', mainAccountId: q.get('main_account_id') || '', state: q.get('state') || '' };
+  return { id, code: q.get('code') || '', shopId: q.get('shop_id') || '', mainAccountId: q.get('main_account_id') || '', state: q.get('state') || '' };
 }
-async function finishShopeeLink(params) {
-  if (!params.code) return toast('A Shopee não confirmou a autorização. Toque em “Ligar a loja” para tentar de novo.', 'warn');
-  toast('Terminando de ligar a Shopee…', 'info');
+async function finishMarketLink({ id, ...params }) {
+  const { name, the } = MARKETS[id];
+  if (!params.code) return toast(`${name}: a autorização não foi confirmada. Toque em “Ligar a loja” para tentar de novo.`, 'warn');
+  toast(`Terminando de ligar ${the}…`, 'info');
   try {
-    const { shopName } = await post('/shopee/link/finish', params);
-    toast(`Shopee ligada${shopName ? `: ${shopName}` : ''}.`);
+    const { shopName } = await post(`/${id}/link/finish`, params);
+    toast(`${name}: loja ligada${shopName ? ` (${shopName})` : ''}.`);
   } catch (error) { toast(error.message, 'danger'); }
   if (app.route.name === 'integracoes') await refresh();
 }
@@ -570,9 +573,9 @@ async function start() {
   document.getElementById('shell').hidden = false;
   app.data = null;
   app.route = { name: '', id: null };
-  const shopeeReturn = takeShopeeReturn();
+  const marketReturn = takeMarketReturn();
   await onRoute();
-  if (shopeeReturn) await finishShopeeLink(shopeeReturn);
+  if (marketReturn) await finishMarketLink(marketReturn);
   refreshBadges();
   if (!started) {
     started = true;

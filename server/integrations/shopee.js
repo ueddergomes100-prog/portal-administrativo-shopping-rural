@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getStore, C } from '../store/index.js';
+import { seal, unseal } from '../vault.js';
 
 const RENEW_BEFORE_MS = 10 * 60_000;
 const SESSION_DOC = 'shopee';
@@ -87,23 +88,7 @@ async function request(path, { method = 'GET', query = {}, body, form, session =
 // ---------------------------------------------------------------------------
 // Sessão da loja
 // ---------------------------------------------------------------------------
-const vaultKey = () => crypto.createHash('sha256').update(`portal-shopping-rural:shopee:${config.shopee.partnerKey}`).digest();
-function seal(value) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', vaultKey(), iv);
-  const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return [iv, cipher.getAuthTag(), data].map(b => b.toString('base64')).join('.');
-}
-function unseal(text) {
-  try {
-    const [iv, tag, data] = String(text).split('.').map(p => Buffer.from(p, 'base64'));
-    const decipher = crypto.createDecipheriv('aes-256-gcm', vaultKey(), iv);
-    decipher.setAuthTag(tag);
-    return JSON.parse(Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8'));
-  } catch {
-    return null; // Partner Key trocada: precisa ligar a loja de novo
-  }
-}
+const vaultSecret = () => `portal-shopping-rural:shopee:${config.shopee.partnerKey}`;
 
 const CHECK_MS = 60_000;
 let cached = { at: 0, session: null };
@@ -111,12 +96,12 @@ let renewing = null;
 
 async function readSession() {
   const doc = await getStore().get(C.secrets, SESSION_DOC);
-  const session = doc?.sealed ? unseal(doc.sealed) : null;
+  const session = doc?.sealed ? unseal(vaultSecret(), doc.sealed) : null;
   cached = { at: Date.now(), session };
   return session;
 }
 async function writeSession(session) {
-  await getStore().set(C.secrets, SESSION_DOC, { sealed: seal(session), updatedAt: new Date().toISOString() });
+  await getStore().set(C.secrets, SESSION_DOC, { sealed: seal(vaultSecret(), session), updatedAt: new Date().toISOString() });
   cached = { at: Date.now(), session };
   return session;
 }
